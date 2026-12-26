@@ -1,4 +1,4 @@
-import type { ApiHandler } from "../http";
+import type { ApiHandler } from "../http.js";
 import {
   asRecord,
   checkRateLimit,
@@ -8,7 +8,7 @@ import {
   methodNotAllowed,
   rateLimitResponse,
   readString,
-} from "../http";
+} from "../http.js";
 import {
   MAX_DOCUMENT_TEXT,
   MAX_DOCUMENTS,
@@ -22,8 +22,8 @@ import {
   runWebResearch,
   type InputDocument,
   type ResearchInputs,
-} from "../research";
-import { GeminiError, getAiConfig } from "../gemini";
+} from "../research.js";
+import { GeminiError, getAiConfig } from "../gemini.js";
 import type { ApiErrorCode } from "../../src/types/research";
 
 function mapGeminiError(error: GeminiError): { status: number; code: ApiErrorCode; message: string } {

@@ -3,7 +3,7 @@ import {
   looksLikeIdentifier,
   normalizeIdentifier,
   isoDateStamp,
-} from "../src/lib/validation";
+} from "../src/lib/validation/index.js";
 import type { DecodedIdentifier } from "../src/types/corporate";
 import type {
   CompanyIdentity,
@@ -21,8 +21,8 @@ import type {
   Risk,
   SourceKind,
 } from "../src/types/research";
-import { callGemini, GeminiError, parseJsonFromModel } from "./gemini";
-import { chunkText } from "./retrieval";
+import { callGemini, GeminiError, parseJsonFromModel } from "./gemini.js";
+import { chunkText } from "./retrieval.js";
 
 // ---------------------------------------------------------------------------
 // Constants and limits

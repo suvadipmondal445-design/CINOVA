@@ -5,10 +5,10 @@ import type {
   IdentifierType,
   ValidationIssue,
 } from "../../types/corporate";
-import { normalizeIdentifier, splitInputLines } from "./normalize";
-import { detectIdentifierType } from "./detect";
-import { validateCin } from "./cin";
-import { validateLlpin } from "./llpin";
+import { normalizeIdentifier, splitInputLines } from "./normalize.js";
+import { detectIdentifierType } from "./detect.js";
+import { validateCin } from "./cin.js";
+import { validateLlpin } from "./llpin.js";
 
 export const MAX_BATCH_IDENTIFIERS = 5000;
 export const DEFAULT_CHUNK_SIZE = 100;

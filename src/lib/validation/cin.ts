@@ -1,6 +1,6 @@
-import { lookupStateCode } from "../../data/state-codes";
-import { lookupCompanyCode } from "../../data/company-codes";
-import { lookupIndustryCode } from "../../data/industry-codes";
+import { lookupStateCode } from "../../data/state-codes.js";
+import { lookupCompanyCode } from "../../data/company-codes.js";
+import { lookupIndustryCode } from "../../data/industry-codes.js";
 import type { CinSegmentBreakdown, ValidationIssue } from "../../types/corporate";
 
 export const CIN_LENGTH = 21;

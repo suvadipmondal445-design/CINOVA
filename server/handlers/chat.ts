@@ -1,4 +1,4 @@
-import type { ApiHandler } from "../http";
+import type { ApiHandler } from "../http.js";
 import {
   asRecord,
   checkRateLimit,
@@ -7,9 +7,9 @@ import {
   jsonResponse,
   methodNotAllowed,
   rateLimitResponse,
-} from "../http";
-import { retrieveChunks, type RetrievedChunk } from "../retrieval";
-import { callGemini, GeminiError, getAiConfig, type GeminiHistoryTurn } from "../gemini";
+} from "../http.js";
+import { retrieveChunks, type RetrievedChunk } from "../retrieval.js";
+import { callGemini, GeminiError, getAiConfig, type GeminiHistoryTurn } from "../gemini.js";
 import type { EvidenceChunk } from "../../src/types/research";
 import type { ChatSource, ChatHistoryTurn } from "../../src/types/chat";
 

@@ -1,4 +1,4 @@
-import type { ApiHandler } from "../http";
+import type { ApiHandler } from "../http.js";
 import {
   asRecord,
   checkRateLimit,
@@ -7,7 +7,7 @@ import {
   jsonResponse,
   methodNotAllowed,
   rateLimitResponse,
-} from "../http";
+} from "../http.js";
 import {
   DATA_GOV_MASTER_URL,
   MCA_FIND_LLPIN_URL,
@@ -15,8 +15,8 @@ import {
   buildWebSources,
   decodeIfIdentifier,
   identityFromDecode,
-} from "../research";
-import { callGemini, GeminiError, getAiConfig } from "../gemini";
+} from "../research.js";
+import { callGemini, GeminiError, getAiConfig } from "../gemini.js";
 import type { CompanyIdentity, OfficialLink } from "../../src/types/research";
 
 const OFFICIAL_LINKS: OfficialLink[] = [
