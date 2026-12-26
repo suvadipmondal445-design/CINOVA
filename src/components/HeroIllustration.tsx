@@ -33,6 +33,7 @@ export function HeroIllustration({ className = "" }: { className?: string }) {
       </text>
 
       {/* Speech bubble */}
+      <g className="cinova-svg-float" style={{ animationDelay: "-1.4s" }}>
       <g transform="rotate(-3 170 112)">
         <rect x="42" y="88" width="250" height="52" rx="14" fill="#ffffff" stroke="#0d0d0d" strokeWidth="5" />
         <path d="M96 139 L86 160 L122 139 Z" fill="#ffffff" stroke="#0d0d0d" strokeWidth="5" />
@@ -41,8 +42,10 @@ export function HeroIllustration({ className = "" }: { className?: string }) {
           Decode. Discover. Understand.
         </text>
       </g>
+      </g>
 
       {/* Corporate identity card */}
+      <g className="cinova-svg-float">
       <g transform="rotate(-2.5 270 255)">
         <rect x="62" y="168" width="412" height="214" fill="#0d0d0d" />
         <rect x="52" y="158" width="412" height="214" fill="#ffffff" stroke="#0d0d0d" strokeWidth="6" />
@@ -113,16 +116,20 @@ export function HeroIllustration({ className = "" }: { className?: string }) {
           Format check plus segment-by-segment decode. No AI needed.
         </text>
       </g>
+      </g>
 
       {/* Magnifying glass */}
+      <g className="cinova-magnify">
       <g>
         <circle cx="438" cy="334" r="46" fill="#ffd400" fillOpacity="0.92" stroke="#0d0d0d" strokeWidth="12" />
         <circle cx="438" cy="334" r="34" fill="none" stroke="#ffffff" strokeWidth="4" />
         <line x1="470" y1="366" x2="506" y2="408" stroke="#0d0d0d" strokeWidth="18" strokeLinecap="round" />
         <line x1="470" y1="366" x2="506" y2="408" stroke="#e51a1a" strokeWidth="8" strokeLinecap="round" />
       </g>
+      </g>
 
       {/* Burst sticker */}
+      <g className="cinova-sticker-wiggle">
       <g transform="rotate(9 462 150)">
         <polygon
           points="462,98 476,128 510,122 488,148 502,180 468,166 448,194 444,160 412,154 436,134 420,104 452,116"
@@ -141,10 +148,19 @@ export function HeroIllustration({ className = "" }: { className?: string }) {
           21!
         </text>
       </g>
+      </g>
 
       {/* Small comic spark */}
-      <g fill="#e51a1a" stroke="#0d0d0d" strokeWidth="3">
+      <g className="cinova-twinkle" fill="#e51a1a" stroke="#0d0d0d" strokeWidth="3">
         <path d="M38 396 l10 -18 l6 12 l16 -8 l-8 16 l16 6 l-20 4 l2 16 l-12 -12 l-14 10 l4 -18 z" />
+      </g>
+
+      {/* Twinkling accents */}
+      <g className="cinova-twinkle" style={{ animationDelay: "-1.1s" }} fill="#ffd400" stroke="#0d0d0d" strokeWidth="3">
+        <path d="M502 54 l7 13 l14 -5 l-9 12 l11 11 l-15 -4 l-7 13 l-4 -13 l-15 4 l11 -11 l-9 -12 l14 5 z" />
+      </g>
+      <g className="cinova-twinkle" style={{ animationDelay: "-2s" }} fill="#1a5cff" stroke="#0d0d0d" strokeWidth="3">
+        <path d="M22 148 l6 11 l12 -4 l-8 10 l9 10 l-13 -4 l-6 11 l-4 -11 l-12 4 l9 -10 l-8 -10 l12 4 z" />
       </g>
     </svg>
   );

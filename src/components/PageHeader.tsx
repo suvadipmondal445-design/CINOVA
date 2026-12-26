@@ -19,7 +19,7 @@ const ACCENTS: Record<NonNullable<PageHeaderProps["accent"]>, string> = {
 /** Comic panel page banner shared by the decoder, intelligence and about pages. */
 export function PageHeader({ badge, title, subtitle, icon, accent = "yellow", children }: PageHeaderProps) {
   return (
-    <header className="relative border-4 border-ink bg-card shadow-impact">
+    <header className="cinova-enter relative border-4 border-ink bg-card shadow-impact">
       <div className={`border-b-4 border-ink ${ACCENTS[accent]} px-5 py-3 sm:px-7`}>
         <HalftoneBackground variant="dots" color="ink" opacity={0.07}>
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -27,7 +27,7 @@ export function PageHeader({ badge, title, subtitle, icon, accent = "yellow", ch
               {badge}
             </ComicBadge>
             {icon && (
-              <span className="flex h-11 w-11 items-center justify-center border-3 border-ink bg-card shadow-panel">
+              <span className="cinova-float-soft flex h-11 w-11 items-center justify-center border-3 border-ink bg-card shadow-panel">
                 {icon}
               </span>
             )}

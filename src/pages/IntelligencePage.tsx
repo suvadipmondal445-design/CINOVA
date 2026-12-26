@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { ComicBadge, ComicPanel, H2, H3 } from "@devbrock/comic-ui";
 import { PageHeader } from "../components/PageHeader";
+import { Reveal } from "../components/Reveal";
 import { SearchPanel } from "../features/intelligence/components/SearchPanel";
 import { CompanyReport } from "../features/intelligence/components/CompanyReport";
 import { Copilot } from "../features/intelligence/components/Copilot";
@@ -95,32 +96,37 @@ export function IntelligencePage() {
       ) : (
         <>
           <section aria-labelledby="pipeline-heading">
-            <div className="mb-4 text-center">
+            <Reveal className="mb-4 text-center">
               <ComicBadge variant="burst" color="primary">
                 How research works
               </ComicBadge>
               <H2 id="pipeline-heading" className="mt-3 text-4xl sm:text-5xl">
                 From query to sourced report
               </H2>
-            </div>
+            </Reveal>
             <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-              {PIPELINE.map((item) => (
-                <ComicPanel key={item.step} variant="default" className="flex h-full flex-col bg-card">
-                  <div className="flex items-center justify-between">
-                    <span className="flex h-11 w-11 items-center justify-center border-3 border-ink bg-hero-blue text-white shadow-panel">
-                      <item.icon className="h-5 w-5" aria-hidden="true" />
-                    </span>
-                    <span className="font-display text-4xl text-muted-foreground/50">{item.step}</span>
-                  </div>
-                  <H3 className="mt-3 text-2xl">{item.title}</H3>
-                  <p className="mt-2 font-body text-sm text-muted-foreground">{item.text}</p>
-                </ComicPanel>
+              {PIPELINE.map((item, index) => (
+                <Reveal key={item.step} delay={index * 90} className="h-full">
+                  <ComicPanel variant="default" className="cinova-lift group flex h-full flex-col bg-card">
+                    <div className="flex items-center justify-between">
+                      <span className="flex h-11 w-11 items-center justify-center border-3 border-ink bg-hero-blue text-white shadow-panel transition-transform duration-300 group-hover:-rotate-6 group-hover:scale-110">
+                        <item.icon className="h-5 w-5" aria-hidden="true" />
+                      </span>
+                      <span className="font-display text-4xl text-muted-foreground/50 transition-colors group-hover:text-hero-red">
+                        {item.step}
+                      </span>
+                    </div>
+                    <H3 className="mt-3 text-2xl">{item.title}</H3>
+                    <p className="mt-2 font-body text-sm text-muted-foreground">{item.text}</p>
+                  </ComicPanel>
+                </Reveal>
               ))}
             </div>
           </section>
 
           <div className="grid gap-5 lg:grid-cols-2">
-            <ComicPanel variant="default" cornerLabel="Source quality" className="bg-card">
+            <Reveal className="h-full">
+            <ComicPanel variant="default" cornerLabel="Source quality" className="cinova-lift h-full bg-card">
               <div className="pt-3">
                 <h3 className="flex items-center gap-2 font-display text-2xl uppercase tracking-wide">
                   <Database className="h-5 w-5" aria-hidden="true" /> Priority sources
@@ -139,8 +145,10 @@ export function IntelligencePage() {
                 </p>
               </div>
             </ComicPanel>
+            </Reveal>
 
-            <ComicPanel variant="default" cornerLabel="Good to know" className="bg-card">
+            <Reveal delay={120} className="h-full">
+            <ComicPanel variant="default" cornerLabel="Good to know" className="cinova-lift h-full bg-card">
               <div className="pt-3">
                 <h3 className="flex items-center gap-2 font-display text-2xl uppercase tracking-wide">
                   <ShieldCheck className="h-5 w-5" aria-hidden="true" /> No key? No problem for decoding
@@ -168,6 +176,7 @@ export function IntelligencePage() {
                 </div>
               </div>
             </ComicPanel>
+            </Reveal>
           </div>
         </>
       )}

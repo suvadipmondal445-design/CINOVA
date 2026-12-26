@@ -1,4 +1,4 @@
-import { NavLink, Outlet, Link } from "react-router-dom";
+import { NavLink, Outlet, Link, useLocation } from "react-router-dom";
 import { Menu, Moon, Sun, ScanSearch, Building2, Info, Home, ArrowUpRight } from "lucide-react";
 import {
   Button,
@@ -11,6 +11,7 @@ import {
   Toaster,
 } from "@devbrock/comic-ui";
 import { Brand } from "./Brand";
+import { Ticker } from "./Ticker";
 import { useTheme } from "../hooks/useTheme";
 import { useState } from "react";
 
@@ -23,7 +24,7 @@ const NAV_ITEMS = [
 
 function navClass({ isActive }: { isActive: boolean }): string {
   const base =
-    "inline-flex items-center gap-1.5 border-2 px-3 py-1.5 font-display text-lg uppercase tracking-wide transition-all";
+    "inline-flex items-center gap-1.5 border-2 px-3 py-1.5 font-display text-lg uppercase tracking-wide transition-all duration-200 active:translate-x-0.5 active:translate-y-0.5 active:shadow-none";
   if (isActive) {
     return `${base} border-ink bg-hero-yellow text-[#0d0d0d] shadow-panel`;
   }
@@ -33,6 +34,7 @@ function navClass({ isActive }: { isActive: boolean }): string {
 export function Layout() {
   const { theme, toggleTheme } = useTheme();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const location = useLocation();
 
   return (
     <div className="flex min-h-screen flex-col">
@@ -65,7 +67,11 @@ export function Layout() {
               aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
               title={theme === "dark" ? "Light theme" : "Dark theme"}
             >
-              {theme === "dark" ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
+              {theme === "dark" ? (
+                <Sun className="h-5 w-5 transition-transform duration-300 hover:rotate-90" />
+              ) : (
+                <Moon className="h-5 w-5 transition-transform duration-300 hover:-rotate-12" />
+              )}
             </Button>
 
             <Button asChild variant="hero" size="sm" className="hidden sm:inline-flex">
@@ -114,8 +120,12 @@ export function Layout() {
         </div>
       </header>
 
+      <Ticker />
+
       <main id="main-content" className="flex-1">
-        <Outlet />
+        <div key={location.pathname} className="cinova-page-enter">
+          <Outlet />
+        </div>
       </main>
 
       <footer className="mt-16 border-t-4 border-ink bg-card">
@@ -132,7 +142,10 @@ export function Layout() {
             <ul className="mt-3 space-y-1.5 font-body text-sm">
               {NAV_ITEMS.map((item) => (
                 <li key={item.to}>
-                  <Link to={item.to} className="font-medium underline-offset-4 hover:underline">
+                  <Link
+                    to={item.to}
+                    className="inline-block font-medium underline-offset-4 transition-transform duration-200 hover:translate-x-1 hover:underline"
+                  >
                     {item.label}
                   </Link>
                 </li>

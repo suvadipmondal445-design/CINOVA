@@ -44,6 +44,7 @@ import { formatIndianNumber as formatPdfNumber } from "../../../lib/pdf/pdf-kit"
 import { downloadCompanyReportPdf } from "../../../lib/pdf/company-report-pdf";
 import { useResearch } from "../ResearchContext";
 import { FinancialCharts } from "./FinancialCharts";
+import { Reveal } from "../../../components/Reveal";
 
 interface CompanyReportProps {
   report: CompanyResearch;
@@ -125,16 +126,18 @@ function ReportSection({
   children: React.ReactNode;
 }) {
   return (
-    <ComicPanel variant="default" className="bg-card" id={id}>
-      <div className="mb-3 flex flex-wrap items-center gap-2 border-b-2 border-dashed border-ink pb-2">
-        <span className="flex h-8 w-8 shrink-0 items-center justify-center border-2 border-ink bg-hero-yellow font-display text-lg text-[#0d0d0d] shadow-panel">
-          {number}
-        </span>
-        <h3 className="font-display text-2xl uppercase tracking-wide sm:text-3xl">{title}</h3>
-        {subtitle && <span className="font-body text-[11px] font-semibold text-muted-foreground">{subtitle}</span>}
-      </div>
-      {children}
-    </ComicPanel>
+    <Reveal>
+      <ComicPanel variant="default" className="bg-card" id={id}>
+        <div className="mb-3 flex flex-wrap items-center gap-2 border-b-2 border-dashed border-ink pb-2">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center border-2 border-ink bg-hero-yellow font-display text-lg text-[#0d0d0d] shadow-panel">
+            {number}
+          </span>
+          <h3 className="font-display text-2xl uppercase tracking-wide sm:text-3xl">{title}</h3>
+          {subtitle && <span className="font-body text-[11px] font-semibold text-muted-foreground">{subtitle}</span>}
+        </div>
+        {children}
+      </ComicPanel>
+    </Reveal>
   );
 }
 
@@ -259,7 +262,7 @@ export function CompanyReport({ report, onNewSearch, copilotSlot }: CompanyRepor
   return (
     <section aria-labelledby="company-report-heading" className="space-y-5">
       {/* IDENTITY HEADER */}
-      <ComicPanel variant="thick" className="overflow-hidden bg-card">
+      <ComicPanel variant="thick" className="cinova-pop overflow-hidden bg-card">
         <div className="space-y-4">
           <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
             <div className="min-w-0">

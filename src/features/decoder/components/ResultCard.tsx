@@ -102,10 +102,11 @@ function CinSegments({ cin }: { cin: CinSegmentBreakdown }) {
   const tiles = buildCinTiles(cin);
   return (
     <div className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
-      {tiles.map((tile) => (
+      {tiles.map((tile, index) => (
         <div
           key={tile.label}
-          className={`flex flex-col border-2 bg-background ${tile.valid ? "border-ink" : "border-destructive ring-2 ring-destructive/30"}`}
+          className={`cinova-enter flex flex-col border-2 bg-background ${tile.valid ? "border-ink" : "border-destructive ring-2 ring-destructive/30"}`}
+          style={{ animationDelay: `${index * 45}ms` }}
         >
           <div
             className={`flex items-center justify-between gap-2 border-b-2 border-ink px-2.5 py-1 font-body text-[10px] font-extrabold uppercase tracking-wider ${tile.tone}`}
@@ -141,10 +142,11 @@ function LlpinBreakdownView({ result }: { result: DecodedIdentifier }) {
   return (
     <div className="space-y-3">
       <div className="grid gap-2.5 sm:grid-cols-3">
-        {parts.map((part) => (
+        {parts.map((part, index) => (
           <div
             key={part.label}
-            className={`border-2 bg-background ${llpin.patternValid ? "border-ink" : "border-destructive ring-2 ring-destructive/30"}`}
+            className={`cinova-enter border-2 bg-background ${llpin.patternValid ? "border-ink" : "border-destructive ring-2 ring-destructive/30"}`}
+            style={{ animationDelay: `${index * 60}ms` }}
           >
             <div className="border-b-2 border-ink bg-muted px-2.5 py-1 font-body text-[10px] font-extrabold uppercase tracking-wider">
               {part.label}
@@ -262,7 +264,11 @@ export function ResultCard({ result }: ResultCardProps) {
             </div>
             <ul className="mt-2 space-y-1.5">
               {result.issues.map((issue, index) => (
-                <li key={`${issue.code}-${index}`} className="flex items-start gap-2 font-body text-sm">
+                <li
+                  key={`${issue.code}-${index}`}
+                  className="cinova-pop flex items-start gap-2 font-body text-sm"
+                  style={{ animationDelay: `${index * 50}ms` }}
+                >
                   <span className="mt-0.5 shrink-0 border border-destructive bg-background px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase text-destructive">
                     {issue.segment}
                   </span>

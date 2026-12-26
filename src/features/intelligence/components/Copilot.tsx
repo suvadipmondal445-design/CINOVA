@@ -320,7 +320,7 @@ export function Copilot({ report }: CopilotProps) {
         {/* Messages */}
         <div
           ref={scrollRef}
-          className="cinova-no-scrollbar min-h-0 flex-1 space-y-4 overflow-y-auto py-3 pr-1"
+          className="cinova-no-scrollbar min-h-0 flex-1 scroll-smooth space-y-4 overflow-y-auto py-3 pr-1"
           aria-live="polite"
           aria-label="Copilot conversation"
         >
@@ -342,7 +342,7 @@ export function Copilot({ report }: CopilotProps) {
                 <span className="flex h-8 w-8 shrink-0 items-center justify-center border-2 border-ink bg-hero-yellow shadow-panel">
                   <Bot className="h-4 w-4 text-[#0d0d0d]" aria-hidden="true" />
                 </span>
-                <div className="border-2 border-ink bg-background px-3 py-2.5 font-body text-sm shadow-panel">
+                <div className="cinova-msg-bot border-2 border-ink bg-background px-3 py-2.5 font-body text-sm shadow-panel">
                   <p className="font-bold">Ask me about {companyName}.</p>
                   <p className="mt-1 text-muted-foreground">
                     I answer from this company&apos;s retrieved evidence, cite the sources I used and tell you
@@ -356,13 +356,14 @@ export function Copilot({ report }: CopilotProps) {
                   Suggested questions
                 </p>
                 <div className="flex flex-wrap gap-1.5">
-                  {SUGGESTED_QUESTIONS.map((question) => (
+                  {SUGGESTED_QUESTIONS.map((question, index) => (
                     <button
                       key={question}
                       type="button"
                       onClick={() => void sendQuestion(question)}
                       disabled={!aiEnabled || sendingAnswer}
-                      className="border-2 border-ink bg-card px-2 py-1.5 text-left font-body text-xs font-semibold shadow-panel transition-colors hover:bg-hero-yellow hover:text-[#0d0d0d] disabled:cursor-not-allowed disabled:opacity-50"
+                      className="cinova-chip cinova-enter border-2 border-ink bg-card px-2 py-1.5 text-left font-body text-xs font-semibold shadow-panel hover:bg-hero-yellow hover:text-[#0d0d0d] disabled:cursor-not-allowed disabled:opacity-50"
+                      style={{ animationDelay: `${index * 35}ms` }}
                     >
                       {question}
                     </button>
@@ -376,7 +377,7 @@ export function Copilot({ report }: CopilotProps) {
             if (message.role === "user") {
               return (
                 <div key={message.id} className="flex justify-end">
-                  <div className="max-w-[88%] border-3 border-ink bg-hero-blue px-3 py-2 font-body text-sm font-medium text-white shadow-panel">
+                  <div className="cinova-msg-user max-w-[88%] border-3 border-ink bg-hero-blue px-3 py-2 font-body text-sm font-medium text-white shadow-panel">
                     <p className="whitespace-pre-wrap break-words">{message.content}</p>
                     <p className="mt-1 text-[10px] font-semibold uppercase tracking-wide text-white/70">
                       You · {formatDateTime(message.createdAt)}
@@ -388,8 +389,8 @@ export function Copilot({ report }: CopilotProps) {
 
             if (message.pending) {
               return (
-                <div key={message.id} className="flex gap-2.5" role="status" aria-label="Copilot is typing">
-                  <span className="flex h-8 w-8 shrink-0 items-center justify-center border-2 border-ink bg-hero-yellow shadow-panel">
+                <div key={message.id} className="cinova-msg-bot flex gap-2.5" role="status" aria-label="Copilot is typing">
+                  <span className="cinova-bob flex h-8 w-8 shrink-0 items-center justify-center border-2 border-ink bg-hero-yellow shadow-panel">
                     <Bot className="h-4 w-4 text-[#0d0d0d]" aria-hidden="true" />
                   </span>
                   <div className="flex items-center gap-2 border-2 border-ink bg-background px-3 py-2.5 shadow-panel">
@@ -408,7 +409,7 @@ export function Copilot({ report }: CopilotProps) {
 
             if (message.error) {
               return (
-                <div key={message.id} className="flex gap-2.5">
+                <div key={message.id} className="cinova-msg-bot flex gap-2.5">
                   <span className="flex h-8 w-8 shrink-0 items-center justify-center border-2 border-ink bg-hero-red text-white shadow-panel">
                     <AlertCircle className="h-4 w-4" aria-hidden="true" />
                   </span>
@@ -425,7 +426,7 @@ export function Copilot({ report }: CopilotProps) {
             }
 
             return (
-              <div key={message.id} className="flex gap-2.5">
+              <div key={message.id} className="cinova-msg-bot flex gap-2.5">
                 <span className="flex h-8 w-8 shrink-0 items-center justify-center border-2 border-ink bg-hero-yellow shadow-panel">
                   <Bot className="h-4 w-4 text-[#0d0d0d]" aria-hidden="true" />
                 </span>
@@ -506,7 +507,7 @@ export function Copilot({ report }: CopilotProps) {
                 type="button"
                 onClick={() => void sendQuestion(question)}
                 disabled={!aiEnabled || sendingAnswer}
-                className="shrink-0 border-2 border-ink bg-card px-2 py-1 font-body text-[11px] font-semibold shadow-panel hover:bg-hero-yellow hover:text-[#0d0d0d] disabled:cursor-not-allowed disabled:opacity-50"
+                className="cinova-chip shrink-0 border-2 border-ink bg-card px-2 py-1 font-body text-[11px] font-semibold shadow-panel hover:bg-hero-yellow hover:text-[#0d0d0d] disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {question}
               </button>

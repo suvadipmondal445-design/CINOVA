@@ -1,13 +1,41 @@
-import { AlertTriangle, CheckCircle2, FileText, Hash, Landmark, ListChecks, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, FileText, Hash, Landmark, ListChecks, XCircle, type LucideIcon } from "lucide-react";
 import type { DecodeSummary } from "../../../types/corporate";
+import { useCountUp } from "../../../hooks/useCountUp";
 
 interface SummaryCardsProps {
   summary: DecodeSummary;
 }
 
+interface SummaryCardConfig {
+  label: string;
+  value: number;
+  hint: string;
+  icon: LucideIcon;
+  tone: string;
+}
+
+function SummaryCard({ card, index }: { card: SummaryCardConfig; index: number }) {
+  const value = useCountUp(card.value);
+  return (
+    <div
+      className="cinova-lift cinova-enter flex flex-col border-3 border-ink bg-card shadow-panel"
+      style={{ animationDelay: `${index * 70}ms` }}
+    >
+      <div className={`flex items-center justify-between border-b-3 border-ink px-3 py-1.5 ${card.tone}`}>
+        <span className="font-body text-[10px] font-extrabold uppercase tracking-wider">{card.label}</span>
+        <card.icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+      </div>
+      <div className="px-3 py-3">
+        <div className="font-display text-4xl leading-none sm:text-5xl">{value}</div>
+        <p className="mt-2 font-body text-[11px] font-medium leading-snug text-muted-foreground">{card.hint}</p>
+      </div>
+    </div>
+  );
+}
+
 /** Attractive comic-style result cards for the batch summary. */
 export function SummaryCards({ summary }: SummaryCardsProps) {
-  const cards = [
+  const cards: SummaryCardConfig[] = [
     {
       label: "Total identifiers",
       value: summary.total,
@@ -48,26 +76,12 @@ export function SummaryCards({ summary }: SummaryCardsProps) {
   return (
     <div>
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-        {cards.map((card) => (
-          <div
-            key={card.label}
-            className="flex flex-col border-3 border-ink bg-card shadow-panel"
-          >
-            <div className={`flex items-center justify-between border-b-3 border-ink px-3 py-1.5 ${card.tone}`}>
-              <span className="font-body text-[10px] font-extrabold uppercase tracking-wider">{card.label}</span>
-              <card.icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-            </div>
-            <div className="px-3 py-3">
-              <div className="font-display text-4xl leading-none sm:text-5xl">{card.value}</div>
-              <p className="mt-2 font-body text-[11px] font-medium leading-snug text-muted-foreground">
-                {card.hint}
-              </p>
-            </div>
-          </div>
+        {cards.map((card, index) => (
+          <SummaryCard key={`${card.label}-${summary.total}`} card={card} index={index} />
         ))}
       </div>
       {summary.unknownCount > 0 && (
-        <p className="mt-3 flex items-center gap-2 border-2 border-ink bg-card px-3 py-2 font-body text-xs font-semibold shadow-panel">
+        <p className="cinova-enter mt-3 flex items-center gap-2 border-2 border-ink bg-card px-3 py-2 font-body text-xs font-semibold shadow-panel">
           <AlertTriangle className="h-4 w-4 shrink-0 text-hero-red" aria-hidden="true" />
           {summary.unknownCount} value{summary.unknownCount === 1 ? " is" : "s are"} neither a CIN nor an LLPIN
           (included in invalid formats).

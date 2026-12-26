@@ -56,6 +56,7 @@
     background-size: 18px 18px;
     min-height: 100vh;
     overflow-x: hidden;
+    animation: cinova-dots-drift 26s linear infinite;
   }
 
   ::selection {
@@ -101,6 +102,7 @@
     border: 3px solid #0d0d0d;
     box-shadow: 4px 4px 0 #0d0d0d;
     transform: rotate(-1.5deg);
+    animation: cinova-sway 6.5s ease-in-out infinite;
   }
 
   .cinova-mono {
@@ -174,6 +176,371 @@
 
   .cinova-pop {
     animation: cinova-pop 0.22s ease-out both;
+  }
+
+  /* ---- Motion system: entrance, scroll reveal, hover and ambient motion ---- */
+
+  @keyframes cinova-dots-drift {
+    from {
+      background-position: 0 0;
+    }
+    to {
+      background-position: 18px 18px;
+    }
+  }
+
+  @keyframes cinova-rise {
+    0% {
+      opacity: 0;
+      transform: translateY(22px) scale(0.985);
+    }
+    100% {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+
+  @keyframes cinova-sway {
+    0%,
+    100% {
+      transform: rotate(-2deg);
+    }
+    50% {
+      transform: rotate(-0.5deg);
+    }
+  }
+
+  @keyframes cinova-float {
+    0%,
+    100% {
+      transform: translateY(0);
+    }
+    50% {
+      transform: translateY(-9px);
+    }
+  }
+
+  @keyframes cinova-float-soft {
+    0%,
+    100% {
+      transform: translateY(0);
+    }
+    50% {
+      transform: translateY(-5px);
+    }
+  }
+
+  @keyframes cinova-wiggle {
+    0%,
+    100% {
+      transform: rotate(0deg) scale(1);
+    }
+    25% {
+      transform: rotate(-7deg) scale(1.06);
+    }
+    75% {
+      transform: rotate(7deg) scale(1.06);
+    }
+  }
+
+  @keyframes cinova-twinkle {
+    0%,
+    100% {
+      opacity: 0.3;
+      transform: scale(0.82) rotate(0deg);
+    }
+    50% {
+      opacity: 1;
+      transform: scale(1.14) rotate(18deg);
+    }
+  }
+
+  @keyframes cinova-bob {
+    0%,
+    100% {
+      transform: translateY(0);
+    }
+    50% {
+      transform: translateY(-4px);
+    }
+  }
+
+  @keyframes cinova-magnify {
+    0%,
+    100% {
+      transform: translate(0, 0) rotate(0deg);
+    }
+    25% {
+      transform: translate(-10px, -8px) rotate(-4deg);
+    }
+    50% {
+      transform: translate(-4px, -14px) rotate(2deg);
+    }
+    75% {
+      transform: translate(7px, -6px) rotate(4deg);
+    }
+  }
+
+  @keyframes cinova-sticker {
+    0%,
+    100% {
+      transform: scale(1) rotate(0deg);
+    }
+    50% {
+      transform: scale(1.08) rotate(5deg);
+    }
+  }
+
+  @keyframes cinova-marquee {
+    from {
+      transform: translateX(0);
+    }
+    to {
+      transform: translateX(-50%);
+    }
+  }
+
+  @keyframes cinova-scan {
+    from {
+      transform: translateX(-120%);
+    }
+    to {
+      transform: translateX(340%);
+    }
+  }
+
+  @keyframes cinova-msg-user {
+    from {
+      opacity: 0;
+      transform: translateX(18px) scale(0.98);
+    }
+    to {
+      opacity: 1;
+      transform: translateX(0) scale(1);
+    }
+  }
+
+  @keyframes cinova-msg-bot {
+    from {
+      opacity: 0;
+      transform: translateX(-14px) translateY(8px) scale(0.98);
+    }
+    to {
+      opacity: 1;
+      transform: translateX(0) translateY(0) scale(1);
+    }
+  }
+
+  .cinova-enter {
+    animation: cinova-rise 0.62s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .cinova-page-enter {
+    animation: cinova-rise 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  /* Scroll reveal: Reveal component adds .is-visible when the element enters view. */
+  .cinova-reveal {
+    opacity: 0;
+    transform: translateY(26px);
+    transition:
+      opacity 0.65s cubic-bezier(0.22, 1, 0.36, 1),
+      transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+    transition-delay: var(--cinova-delay, 0ms);
+    will-change: opacity, transform;
+  }
+  .cinova-reveal[data-variant="left"] {
+    transform: translateX(-28px);
+  }
+  .cinova-reveal[data-variant="right"] {
+    transform: translateX(28px);
+  }
+  .cinova-reveal[data-variant="zoom"] {
+    transform: translateY(14px) scale(0.93);
+  }
+  .cinova-reveal.is-visible {
+    opacity: 1;
+    transform: none;
+  }
+
+  /* Hover lift and press for cards, tiles and panels. */
+  .cinova-lift {
+    transition:
+      transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .cinova-lift:hover {
+    transform: translate(-3px, -3px) rotate(-0.4deg);
+    box-shadow: 8px 8px 0 hsl(var(--ink-black));
+  }
+  .cinova-lift:active {
+    transform: translate(2px, 2px);
+    box-shadow: 2px 2px 0 hsl(var(--ink-black));
+  }
+
+  /* Small playful shift for chips, suggestion buttons and speech bubbles. */
+  .cinova-chip {
+    transition:
+      transform 0.16s ease,
+      box-shadow 0.16s ease,
+      background-color 0.16s ease,
+      color 0.16s ease;
+  }
+  .cinova-chip:hover:not(:disabled) {
+    transform: translate(-2px, -2px) rotate(-1deg);
+  }
+  .cinova-chip:active:not(:disabled) {
+    transform: translate(1px, 1px);
+  }
+
+  .cinova-float {
+    animation: cinova-float 6.5s ease-in-out infinite;
+  }
+  .cinova-float-soft {
+    animation: cinova-float-soft 5.5s ease-in-out infinite;
+  }
+  .cinova-bob {
+    animation: cinova-bob 2.4s ease-in-out infinite;
+  }
+  .cinova-twinkle {
+    animation: cinova-twinkle 2.8s ease-in-out infinite;
+  }
+
+  /* SVG illustration pieces. transform-box keeps rotation around each piece. */
+  .cinova-svg-float {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: cinova-float 6.5s ease-in-out infinite;
+  }
+  .cinova-magnify {
+    transform-box: fill-box;
+    transform-origin: 35% 35%;
+    animation: cinova-magnify 5.5s ease-in-out infinite;
+  }
+  .cinova-sticker-wiggle {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: cinova-sticker 4.6s ease-in-out infinite;
+  }
+
+  .group:hover .cinova-brand-mark {
+    animation: cinova-wiggle 0.55s ease-in-out;
+  }
+  .cinova-brand-dot {
+    animation: cinova-twinkle 2.6s ease-in-out infinite;
+  }
+
+  /* Feature ticker under the header. */
+  .cinova-ticker {
+    position: relative;
+    overflow: hidden;
+    border-bottom: 3px solid hsl(var(--ink-black));
+    background: hsl(var(--hero-yellow));
+    color: #0d0d0d;
+  }
+  .cinova-ticker-track {
+    display: flex;
+    width: max-content;
+    animation: cinova-marquee 34s linear infinite;
+  }
+  .cinova-ticker:hover .cinova-ticker-track,
+  .cinova-ticker:focus-within .cinova-ticker-track {
+    animation-play-state: paused;
+  }
+  .cinova-ticker-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.55rem;
+    padding: 0.4rem 1.15rem;
+    font-family: "Bangers", "Impact", sans-serif;
+    font-size: 1rem;
+    letter-spacing: 0.08em;
+    line-height: 1;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+  .cinova-ticker-star {
+    display: inline-block;
+    color: hsl(var(--hero-red));
+    animation: cinova-twinkle 2.2s ease-in-out infinite;
+  }
+
+  /* Moving bar shown while a batch is decoded. */
+  .cinova-scan-bar {
+    position: relative;
+    height: 12px;
+    overflow: hidden;
+    border: 2px solid hsl(var(--ink-black));
+    background: hsl(var(--card));
+  }
+  .cinova-scan-bar > span {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 32%;
+    border-right: 2px solid hsl(var(--ink-black));
+    background: hsl(var(--hero-yellow));
+    animation: cinova-scan 1.15s linear infinite;
+  }
+
+  .cinova-msg-user {
+    animation: cinova-msg-user 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .cinova-msg-bot {
+    animation: cinova-msg-bot 0.3s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .cinova-tap {
+    transition: transform 0.14s ease;
+  }
+  .cinova-tap:active {
+    transform: translate(2px, 2px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  body,
+  .cinova-highlight {
+    animation: none;
+  }
+
+  .cinova-reveal {
+    opacity: 1 !important;
+    transform: none !important;
+    transition: none !important;
+  }
+
+  .cinova-enter,
+  .cinova-page-enter,
+  .cinova-pop,
+  .cinova-float,
+  .cinova-float-soft,
+  .cinova-bob,
+  .cinova-twinkle,
+  .cinova-svg-float,
+  .cinova-magnify,
+  .cinova-sticker-wiggle,
+  .cinova-brand-dot,
+  .cinova-ticker-track,
+  .cinova-ticker-star,
+  .cinova-scan-bar > span,
+  .cinova-msg-user,
+  .cinova-msg-bot,
+  .group:hover .cinova-brand-mark {
+    animation: none !important;
+  }
+
+  .cinova-lift:hover,
+  .cinova-lift:active,
+  .cinova-chip:hover:not(:disabled),
+  .cinova-chip:active:not(:disabled),
+  .cinova-tap:active {
+    transform: none;
   }
 }
 

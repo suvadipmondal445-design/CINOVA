@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { Button, ComicPanel, H2, H3 } from "@devbrock/comic-ui";
 import { PageHeader } from "../components/PageHeader";
+import { Reveal } from "../components/Reveal";
 import {
   COMPANY_CODES,
   NIC_DIVISIONS,
@@ -56,15 +57,17 @@ function Section({
   children: React.ReactNode;
 }) {
   return (
-    <ComicPanel id={id} variant="default" className="scroll-mt-24 bg-card">
-      <H2 className="flex items-center gap-2 text-3xl sm:text-4xl">
-        <span className="flex h-10 w-10 shrink-0 items-center justify-center border-3 border-ink bg-hero-yellow text-[#0d0d0d] shadow-panel">
-          {icon}
-        </span>
-        {title}
-      </H2>
-      <div className="mt-4 space-y-3 font-body text-sm leading-relaxed sm:text-base">{children}</div>
-    </ComicPanel>
+    <Reveal>
+      <ComicPanel id={id} variant="default" className="scroll-mt-24 bg-card">
+        <H2 className="flex items-center gap-2 text-3xl sm:text-4xl">
+          <span className="cinova-bob flex h-10 w-10 shrink-0 items-center justify-center border-3 border-ink bg-hero-yellow text-[#0d0d0d] shadow-panel">
+            {icon}
+          </span>
+          {title}
+        </H2>
+        <div className="mt-4 space-y-3 font-body text-sm leading-relaxed sm:text-base">{children}</div>
+      </ComicPanel>
+    </Reveal>
   );
 }
 

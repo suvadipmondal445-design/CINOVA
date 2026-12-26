@@ -28,6 +28,7 @@ import {
   SpeechBubble,
 } from "@devbrock/comic-ui";
 import { HeroIllustration } from "../components/HeroIllustration";
+import { Reveal } from "../components/Reveal";
 import { STATE_CODES, COMPANY_CODES, NIC_DIVISIONS } from "../lib/validation";
 
 const EXAMPLE_SEGMENTS = [
@@ -48,7 +49,7 @@ export function HomePage() {
           <HalftoneBackground variant="dots" color="ink" opacity={0.06}>
             <div className="grid items-center gap-8 p-5 sm:p-8 lg:grid-cols-[1.08fr_0.92fr] lg:gap-10 lg:p-10">
               <div>
-                <div className="mb-5 flex flex-wrap items-center gap-2">
+                <div className="cinova-enter mb-5 flex flex-wrap items-center gap-2">
                   <ComicBadge variant="burst" color="primary" iconBefore={<Sparkles aria-hidden="true" />}>
                     Indian Corporate Identity Platform
                   </ComicBadge>
@@ -57,27 +58,34 @@ export function HomePage() {
                   </span>
                 </div>
 
-                <H1
-                  id="hero-heading"
-                  className="max-w-xl text-[2.9rem] leading-[0.95] sm:text-6xl xl:text-7xl"
-                >
-                  Every company has a story.{" "}
-                  <span className="mt-2 block">
-                    <span className="cinova-highlight">Decode yours!</span>
-                  </span>
-                </H1>
+                <div className="cinova-enter" style={{ animationDelay: "90ms" }}>
+                  <H1
+                    id="hero-heading"
+                    className="max-w-xl text-[2.9rem] leading-[0.95] sm:text-6xl xl:text-7xl"
+                  >
+                    Every company has a story.{" "}
+                    <span className="mt-2 block">
+                      <span className="cinova-highlight">Decode yours!</span>
+                    </span>
+                  </H1>
+                </div>
 
-                <P className="mt-6 max-w-xl text-lg font-medium text-muted-foreground">
-                  Decode Indian corporate identities, validate CINs and LLPINs, and discover the companies
-                  behind the numbers.
-                </P>
+                <div className="cinova-enter" style={{ animationDelay: "180ms" }}>
+                  <P className="mt-6 max-w-xl text-lg font-medium text-muted-foreground">
+                    Decode Indian corporate identities, validate CINs and LLPINs, and discover the companies
+                    behind the numbers.
+                  </P>
+                </div>
 
-                <div className="mt-7 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
+                <div className="cinova-enter mt-7 flex flex-col gap-3 sm:flex-row sm:flex-wrap" style={{ animationDelay: "260ms" }}>
                   <Button asChild variant="hero" size="xl" className="font-display text-xl uppercase tracking-wider">
-                    <Link to="/decoder">
-                      <ScanSearch className="h-5 w-5" aria-hidden="true" />
+                    <Link to="/decoder" className="group">
+                      <ScanSearch className="h-5 w-5 transition-transform duration-300 group-hover:-rotate-12" aria-hidden="true" />
                       Start decoding
-                      <ArrowRight className="h-5 w-5" aria-hidden="true" />
+                      <ArrowRight
+                        className="h-5 w-5 transition-transform duration-200 group-hover:translate-x-1.5"
+                        aria-hidden="true"
+                      />
                     </Link>
                   </Button>
                   <Button
@@ -93,7 +101,10 @@ export function HomePage() {
                   </Button>
                 </div>
 
-                <ul className="mt-7 grid gap-2 font-body text-sm font-medium text-muted-foreground sm:grid-cols-3">
+                <ul
+                  className="cinova-enter mt-7 grid gap-2 font-body text-sm font-medium text-muted-foreground sm:grid-cols-3"
+                  style={{ animationDelay: "340ms" }}
+                >
                   <li className="flex items-center gap-1.5">
                     <CheckCircle2 className="h-4 w-4 text-gamma-green" aria-hidden="true" /> Segment-by-segment errors
                   </li>
@@ -106,7 +117,7 @@ export function HomePage() {
                 </ul>
               </div>
 
-              <div className="relative mx-auto w-full max-w-[560px]">
+              <div className="cinova-enter relative mx-auto w-full max-w-[560px]" style={{ animationDelay: "160ms" }}>
                 <HeroIllustration />
               </div>
             </div>
@@ -116,7 +127,7 @@ export function HomePage() {
 
       {/* FEATURE CARDS */}
       <section aria-labelledby="features-heading" className="mt-14">
-        <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
+        <Reveal className="mb-6 flex flex-wrap items-end justify-between gap-3">
           <div>
             <ComicBadge variant="ribbon" color="secondary">
               Two ways to use CINOVA
@@ -129,10 +140,11 @@ export function HomePage() {
             Start with the always-available decoder, then go deeper with AI-assisted company research and
             the CINOVA Copilot.
           </p>
-        </div>
+        </Reveal>
 
         <div className="grid gap-6 lg:grid-cols-2">
-          <Card className="flex flex-col rounded-none border-3 border-ink bg-card shadow-impact">
+          <Reveal className="h-full">
+          <Card className="cinova-lift group flex h-full flex-col rounded-none border-3 border-ink bg-card shadow-impact">
             <CardHeader className="flex flex-row items-start justify-between gap-4 border-b-3 border-ink bg-hero-yellow/25">
               <div>
                 <ComicBadge variant="default" color="accent" iconBefore={<ScanSearch aria-hidden="true" />}>
@@ -146,7 +158,7 @@ export function HomePage() {
                   structural check for every LLPIN.
                 </CardDescription>
               </div>
-              <span className="hidden h-14 w-14 shrink-0 items-center justify-center border-3 border-ink bg-hero-yellow shadow-panel sm:flex">
+              <span className="hidden h-14 w-14 shrink-0 items-center justify-center border-3 border-ink bg-hero-yellow shadow-panel transition-transform duration-300 group-hover:-rotate-6 group-hover:scale-110 sm:flex">
                 <ScanSearch className="h-7 w-7 text-[#0d0d0d]" aria-hidden="true" />
               </span>
             </CardHeader>
@@ -178,8 +190,10 @@ export function HomePage() {
               </span>
             </CardFooter>
           </Card>
+          </Reveal>
 
-          <Card className="flex flex-col rounded-none border-3 border-ink bg-card shadow-impact">
+          <Reveal delay={120} className="h-full">
+          <Card className="cinova-lift group flex h-full flex-col rounded-none border-3 border-ink bg-card shadow-impact">
             <CardHeader className="flex flex-row items-start justify-between gap-4 border-b-3 border-ink bg-hero-blue/15">
               <div>
                 <ComicBadge variant="default" color="secondary" iconBefore={<Building2 aria-hidden="true" />}>
@@ -193,7 +207,7 @@ export function HomePage() {
                   follow-up questions with CINOVA Copilot.
                 </CardDescription>
               </div>
-              <span className="hidden h-14 w-14 shrink-0 items-center justify-center border-3 border-ink bg-hero-blue shadow-panel sm:flex">
+              <span className="hidden h-14 w-14 shrink-0 items-center justify-center border-3 border-ink bg-hero-blue shadow-panel transition-transform duration-300 group-hover:rotate-6 group-hover:scale-110 sm:flex">
                 <Building2 className="h-7 w-7 text-white" aria-hidden="true" />
               </span>
             </CardHeader>
@@ -224,11 +238,13 @@ export function HomePage() {
               </span>
             </CardFooter>
           </Card>
+          </Reveal>
         </div>
       </section>
 
       {/* CIN ANATOMY TEASER */}
       <section aria-labelledby="anatomy-heading" className="mt-16">
+        <Reveal variant="zoom">
         <ComicPanel variant="default" cornerLabel="Anatomy" className="bg-card">
           <div className="flex flex-wrap items-end justify-between gap-3 pt-2">
             <div>
@@ -246,19 +262,18 @@ export function HomePage() {
           </div>
 
           <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
-            {EXAMPLE_SEGMENTS.map((segment) => (
-              <div
-                key={segment.label}
-                className="flex flex-col border-3 border-ink bg-background shadow-panel"
-              >
-                <div className={`border-b-3 border-ink px-3 py-2 font-body text-[10px] font-extrabold uppercase tracking-wider ${segment.color}`}>
-                  {segment.label}
+            {EXAMPLE_SEGMENTS.map((segment, index) => (
+              <Reveal key={segment.label} delay={index * 70} variant="zoom" className="h-full">
+                <div className="cinova-lift flex h-full flex-col border-3 border-ink bg-background shadow-panel">
+                  <div className={`border-b-3 border-ink px-3 py-2 font-body text-[10px] font-extrabold uppercase tracking-wider ${segment.color}`}>
+                    {segment.label}
+                  </div>
+                  <div className="px-3 py-3">
+                    <div className="cinova-mono text-xl font-extrabold">{segment.value}</div>
+                    <div className="mt-1 font-body text-xs text-muted-foreground">{segment.detail}</div>
+                  </div>
                 </div>
-                <div className="px-3 py-3">
-                  <div className="cinova-mono text-xl font-extrabold">{segment.value}</div>
-                  <div className="mt-1 font-body text-xs text-muted-foreground">{segment.detail}</div>
-                </div>
-              </div>
+              </Reveal>
             ))}
           </div>
 
@@ -267,18 +282,19 @@ export function HomePage() {
             classification in use at that time. It is not a full description of current business activity.
           </p>
         </ComicPanel>
+        </Reveal>
       </section>
 
       {/* HOW IT WORKS */}
       <section aria-labelledby="steps-heading" className="mt-16">
-        <div className="mb-6 text-center">
+        <Reveal className="mb-6 text-center">
           <ComicBadge variant="burst" color="accent">
             Three moves
           </ComicBadge>
           <H2 id="steps-heading" className="mt-3 text-4xl sm:text-5xl">
             Decode. Discover. Understand.
           </H2>
-        </div>
+        </Reveal>
         <div className="grid gap-5 md:grid-cols-3">
           {[
             {
@@ -302,23 +318,28 @@ export function HomePage() {
               color: "bg-mutant-purple text-white",
               text: "Read a structured report with sources, export it as a PDF and ask CINOVA Copilot follow-up questions grounded in the selected company's evidence.",
             },
-          ].map((item) => (
-            <ComicPanel key={item.step} variant="default" className="flex h-full flex-col bg-card">
-              <div className="flex items-center justify-between">
-                <span className={`flex h-12 w-12 items-center justify-center border-3 border-ink shadow-panel ${item.color}`}>
-                  <item.icon className="h-6 w-6" aria-hidden="true" />
-                </span>
-                <span className="font-display text-4xl text-muted-foreground/60">{item.step}</span>
-              </div>
-              <H3 className="mt-4 text-3xl">{item.title}</H3>
-              <p className="mt-2 font-body text-sm text-muted-foreground">{item.text}</p>
-            </ComicPanel>
+          ].map((item, index) => (
+            <Reveal key={item.step} delay={index * 110} className="h-full">
+              <ComicPanel variant="default" className="cinova-lift group flex h-full flex-col bg-card">
+                <div className="flex items-center justify-between">
+                  <span className={`flex h-12 w-12 items-center justify-center border-3 border-ink shadow-panel transition-transform duration-300 group-hover:-rotate-6 group-hover:scale-110 ${item.color}`}>
+                    <item.icon className="h-6 w-6" aria-hidden="true" />
+                  </span>
+                  <span className="font-display text-4xl text-muted-foreground/60 transition-colors group-hover:text-hero-red">
+                    {item.step}
+                  </span>
+                </div>
+                <H3 className="mt-4 text-3xl">{item.title}</H3>
+                <p className="mt-2 font-body text-sm text-muted-foreground">{item.text}</p>
+              </ComicPanel>
+            </Reveal>
           ))}
         </div>
       </section>
 
       {/* COPILOT PROMO */}
       <section className="mt-16">
+        <Reveal variant="zoom">
         <ComicPanel variant="action" className="overflow-hidden">
           <div className="grid items-center gap-6 p-3 sm:p-5 lg:grid-cols-[1.1fr_0.9fr]">
             <div>
@@ -343,7 +364,7 @@ export function HomePage() {
                 </Button>
               </div>
             </div>
-            <div className="space-y-3">
+            <div className="cinova-float-soft space-y-3">
               <SpeechBubble variant="speech" tailPosition="bottom-left" className="font-body text-sm font-semibold">
                 How has revenue changed over the last five years?
               </SpeechBubble>
@@ -361,18 +382,21 @@ export function HomePage() {
             </div>
           </div>
         </ComicPanel>
+        </Reveal>
       </section>
 
       {/* DISCLAIMER */}
       <section className="mt-12">
-        <div className="flex flex-col gap-2 border-3 border-ink bg-card p-4 shadow-panel sm:flex-row sm:items-center sm:gap-4">
-          <ShieldCheck className="h-6 w-6 shrink-0 text-hero-red" aria-hidden="true" />
-          <p className="font-body text-sm">
-            <strong>CINOVA validates formats, not registrations.</strong> A format-valid CIN or LLPIN is not
-            proof that the entity exists or is active. For official status, directors and filings, check the
-            Ministry of Corporate Affairs (MCA) master data portal, linked from every report.
-          </p>
-        </div>
+        <Reveal>
+          <div className="cinova-lift flex flex-col gap-2 border-3 border-ink bg-card p-4 shadow-panel sm:flex-row sm:items-center sm:gap-4">
+            <ShieldCheck className="cinova-bob h-6 w-6 shrink-0 text-hero-red" aria-hidden="true" />
+            <p className="font-body text-sm">
+              <strong>CINOVA validates formats, not registrations.</strong> A format-valid CIN or LLPIN is not
+              proof that the entity exists or is active. For official status, directors and filings, check the
+              Ministry of Corporate Affairs (MCA) master data portal, linked from every report.
+            </p>
+          </div>
+        </Reveal>
       </section>
     </div>
   );

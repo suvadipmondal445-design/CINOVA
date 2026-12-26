@@ -13,9 +13,9 @@ export function Brand({ compact = false, className = "" }: BrandProps) {
       aria-label="CINOVA — home"
       className={`group inline-flex items-center gap-2.5 ${className}`}
     >
-      <span className="relative inline-flex h-10 w-10 rotate-[-5deg] items-center justify-center border-3 border-ink bg-hero-yellow shadow-panel transition-transform group-hover:rotate-0">
+      <span className="cinova-brand-mark relative inline-flex h-10 w-10 rotate-[-5deg] items-center justify-center border-3 border-ink bg-hero-yellow shadow-panel transition-transform group-hover:rotate-0">
         <span className="font-display text-2xl leading-none text-[#0d0d0d]">C</span>
-        <span className="absolute -right-1.5 -top-1.5 h-3.5 w-3.5 rounded-full border-2 border-ink bg-hero-blue" />
+        <span className="cinova-brand-dot absolute -right-1.5 -top-1.5 h-3.5 w-3.5 rounded-full border-2 border-ink bg-hero-blue" />
       </span>
       <span className="flex flex-col leading-none">
         <span className="font-display text-[2rem] tracking-wide text-foreground">

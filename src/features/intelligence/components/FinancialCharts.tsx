@@ -53,6 +53,11 @@ export function FinancialCharts({ series }: FinancialChartsProps) {
   const groups = buildGroups(series);
   if (groups.length === 0) return null;
 
+  const reduceMotion =
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
   return (
     <div className="space-y-5">
       {groups.map((group) => {
@@ -118,7 +123,9 @@ export function FinancialCharts({ series }: FinancialChartsProps) {
                     stroke="#0d0d0d"
                     strokeWidth={2}
                     maxBarSize={56}
-                    isAnimationActive={false}
+                    isAnimationActive={!reduceMotion}
+                    animationDuration={900}
+                    animationEasing="ease-out"
                     radius={[0, 0, 0, 0]}
                   />
                 </BarChart>

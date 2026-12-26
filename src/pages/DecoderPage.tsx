@@ -203,7 +203,7 @@ export function DecoderPage() {
 
       {/* INPUT WORKSPACE */}
       <div className="mt-6 grid gap-6 lg:grid-cols-[1.2fr_0.8fr]">
-        <ComicPanel variant="thick" className="bg-card">
+        <ComicPanel variant="thick" className="cinova-enter bg-card">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <label htmlFor="decoder-input" className="font-display text-2xl uppercase tracking-wide">
               Paste identifiers
@@ -289,10 +289,16 @@ export function DecoderPage() {
           </div>
 
           {decoding && (
-            <div className="mt-4 space-y-2" aria-live="polite">
+            <div className="cinova-pop mt-4 space-y-2" aria-live="polite">
               <div className="flex items-center justify-between font-body text-xs font-bold uppercase tracking-wide">
-                <span>Processing in chunks…</span>
+                <span className="flex items-center gap-1.5">
+                  <Sparkles className="cinova-twinkle h-3.5 w-3.5 text-hero-red" aria-hidden="true" />
+                  Processing in chunks…
+                </span>
                 <span>{Math.round(progress * 100)}%</span>
+              </div>
+              <div className="cinova-scan-bar" aria-hidden="true">
+                <span />
               </div>
               <Progress value={Math.round(progress * 100)} aria-label="Decoding progress" />
             </div>
@@ -300,7 +306,7 @@ export function DecoderPage() {
         </ComicPanel>
 
         {/* INSTRUCTIONS */}
-        <ComicPanel variant="default" cornerLabel="Guide" className="h-fit bg-card">
+        <ComicPanel variant="default" cornerLabel="Guide" className="cinova-enter h-fit bg-card [animation-delay:120ms]">
           <div className="pt-3">
             <h2 className="font-display text-2xl uppercase tracking-wide">Input cheat sheet</h2>
 
@@ -382,7 +388,7 @@ export function DecoderPage() {
         <div className="mt-8">
           <ComicPanel variant="default" className="bg-card">
             <Empty
-              icon={<Wand2 className="h-8 w-8" aria-hidden="true" />}
+              icon={<Wand2 className="cinova-float-soft h-8 w-8" aria-hidden="true" />}
               title="No identifiers decoded yet"
               description="Paste CINs or LLPINs above and press “Decode identifiers”. Or load the example batch to see valid, invalid, duplicate and mixed results."
               action={
@@ -396,7 +402,7 @@ export function DecoderPage() {
       )}
 
       {batch && (
-        <section className="mt-8 space-y-5" aria-labelledby="results-heading">
+        <section className="cinova-enter mt-8 space-y-5" aria-labelledby="results-heading">
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div>
               <ComicBadge variant="ribbon" color="primary">

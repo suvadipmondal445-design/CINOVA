@@ -274,7 +274,7 @@ export function SearchPanel({ initialQuery = "", onComplete }: SearchPanelProps)
   const apiError = error instanceof ApiClientError ? error : null;
 
   return (
-    <ComicPanel variant="thick" cornerLabel="Research desk" className="bg-card" id="research-search">
+    <ComicPanel variant="thick" cornerLabel="Research desk" className="cinova-enter bg-card" id="research-search">
       <div className="pt-3">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
@@ -314,7 +314,7 @@ export function SearchPanel({ initialQuery = "", onComplete }: SearchPanelProps)
 
             {decodePreview && (
               <div
-                className={`border-2 p-3 font-body text-sm ${
+                className={`cinova-pop border-2 p-3 font-body text-sm ${
                   decodePreview.valid
                     ? "border-ink bg-gamma-green/15"
                     : "border-destructive bg-destructive/10"
@@ -448,7 +448,7 @@ export function SearchPanel({ initialQuery = "", onComplete }: SearchPanelProps)
                   {documents.map((doc) => (
                     <li
                       key={doc.id}
-                      className="flex items-center justify-between gap-2 border-2 border-ink bg-card px-2.5 py-1.5"
+                      className="cinova-pop flex items-center justify-between gap-2 border-2 border-ink bg-card px-2.5 py-1.5"
                     >
                       <div className="min-w-0">
                         <p className="truncate font-body text-sm font-semibold">{doc.name}</p>
@@ -553,13 +553,18 @@ export function SearchPanel({ initialQuery = "", onComplete }: SearchPanelProps)
         </div>
 
         {loading && (
-          <div className="mt-4 flex flex-col gap-2 border-3 border-ink bg-background p-4 shadow-panel sm:flex-row sm:items-center" aria-live="polite">
-            <Spinner size={24} />
-            <div>
-              <p className="font-display text-xl uppercase tracking-wide">{stageMessage(mode, elapsed)}</p>
-              <p className="font-body text-xs text-muted-foreground">
-                {elapsed}s elapsed. Keep this tab open. Source results load when the report is ready.
-              </p>
+          <div className="cinova-pop mt-4 space-y-3 border-3 border-ink bg-background p-4 shadow-panel" aria-live="polite">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <Spinner size={24} />
+              <div>
+                <p className="font-display text-xl uppercase tracking-wide">{stageMessage(mode, elapsed)}</p>
+                <p className="font-body text-xs text-muted-foreground">
+                  {elapsed}s elapsed. Keep this tab open. Source results load when the report is ready.
+                </p>
+              </div>
+            </div>
+            <div className="cinova-scan-bar" aria-hidden="true">
+              <span />
             </div>
           </div>
         )}
