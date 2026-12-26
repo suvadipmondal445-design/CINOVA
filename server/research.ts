@@ -21,7 +21,7 @@ import type {
   Risk,
   SourceKind,
 } from "../src/types/research";
-import { callGemini, GeminiError, parseJsonFromModel } from "./gemini.js";
+import { callGroq, GroqError, parseJsonFromModel } from "./groq.js";
 import { chunkText } from "./retrieval.js";
 
 // ---------------------------------------------------------------------------
@@ -215,7 +215,7 @@ function buildUserSources(documents: InputDocument[], suppliedText: string): Res
 }
 
 // ---------------------------------------------------------------------------
-// Gemini prompts
+// Groq prompts
 // ---------------------------------------------------------------------------
 
 const UNTRUSTED_DATA_RULE =
@@ -230,7 +230,7 @@ function buildGroundedPrompt(input: ResearchInputs): string {
     `Company query: "${input.query}".`,
     identifierLine,
     "",
-    "Use Google Search to find publicly available information about THIS specific company only. Do not confuse it with similarly named companies; if the identity is ambiguous, say so and describe what each source refers to.",
+    "Use web search to find publicly available information about THIS specific company only. Do not confuse it with similarly named companies; if the identity is ambiguous, say so and describe what each source refers to.",
     "",
     "Prioritise these sources: Ministry of Corporate Affairs (mca.gov.in), company annual reports, the official company website, stock-exchange disclosures (BSE / NSE), reputable financial publications (Economic Times, Business Standard, Mint, Moneycontrol, BusinessLine, CNBC-TV18, Financial Express, Reuters) and reliable public company databases.",
     "",
@@ -418,6 +418,38 @@ export const RESEARCH_RESPONSE_SCHEMA: Record<string, unknown> = {
     "developments", "risks", "observations",
   ],
 };
+
+/**
+ * Convert the schema literal above into strict JSON Schema for
+ * Groq Structured Outputs: lower-case types, no propertyOrdering, every object
+ * closed with additionalProperties: false. All properties are already required.
+ */
+function toStrictJsonSchema(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(toStrictJsonSchema);
+  if (!node || typeof node !== "object") return node;
+  const input = node as Record<string, unknown>;
+  const output: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(input)) {
+    if (key === "propertyOrdering") continue;
+    if (key === "type" && typeof value === "string") {
+      output.type = value.toLowerCase();
+      continue;
+    }
+    if (key === "properties" && value && typeof value === "object") {
+      const properties: Record<string, unknown> = {};
+      for (const [propName, propSchema] of Object.entries(value as Record<string, unknown>)) {
+        properties[propName] = toStrictJsonSchema(propSchema);
+      }
+      output.properties = properties;
+      continue;
+    }
+    output[key] = toStrictJsonSchema(value);
+  }
+  if (output.type === "object" && output.additionalProperties === undefined) output.additionalProperties = false;
+  return output;
+}
+
+export const RESEARCH_JSON_SCHEMA: Record<string, unknown> = toStrictJsonSchema(RESEARCH_RESPONSE_SCHEMA) as Record<string, unknown>;
 
 function buildExtractionPrompt(input: ResearchInputs, evidence: string, sources: ResearchSource[], sourceScope: string): string {
   const sourceList = sources
@@ -954,7 +986,7 @@ function assembleReport(args: AssembleArgs): CompanyResearch {
 }
 
 const SIGNATURE_LIMITATION =
-  "Research is compiled from publicly available sources retrieved through Gemini's Google Search grounding. Public sources can be incomplete, outdated or inconsistent.";
+  "Research is compiled from publicly available sources retrieved through Groq's built-in browser search. Public sources can be incomplete, outdated or inconsistent.";
 const NO_MCA_DIRECT_LIMITATION =
   "CINOVA does not fetch MCA master data directly from the MCA portal. Always verify registration details on official MCA records.";
 const FINANCIAL_LIMITATION =
@@ -994,7 +1026,7 @@ export function buildFallbackReport(args: FallbackArgs): CompanyResearch {
   const limitations = [
     args.reason
       ? `AI research is not available: ${args.reason}`
-      : "AI research is not available because GEMINI_API_KEY is not configured on the server.",
+      : "AI research is not available because GROQ_API_KEY is not configured on the server.",
     "No public-source web research was performed.",
     combinedSupplied
       ? "Your supplied documents or text are shown below exactly as provided. They were not analysed by AI."
@@ -1005,7 +1037,7 @@ export function buildFallbackReport(args: FallbackArgs): CompanyResearch {
 
   const notices = [
     "AI features are currently unavailable. The CIN & LLPIN decoder works fully without AI.",
-    "To enable company research and CINOVA Copilot, set GEMINI_API_KEY in the server environment variables.",
+    "To enable company research and CINOVA Copilot, set GROQ_API_KEY in the server environment variables.",
   ];
 
   return assembleReport({
@@ -1042,10 +1074,11 @@ function combineSuppliedEvidence(inputs: ResearchInputs, sources: ResearchSource
 export async function runSuppliedResearch(inputs: ResearchInputs): Promise<CompanyResearch> {
   const sources = buildUserSources(inputs.documents, inputs.suppliedText);
   const evidence = combineSuppliedEvidence(inputs, sources);
-  const result = await callGemini({
+  const result = await callGroq({
     prompt: buildExtractionPrompt(inputs, evidence, sources, "Only the documents and information supplied by the user."),
     systemInstruction: EXTRACTION_SYSTEM_INSTRUCTION,
-    responseSchema: RESEARCH_RESPONSE_SCHEMA,
+    responseSchema: RESEARCH_JSON_SCHEMA,
+    schemaName: "cinova_research_report",
     temperature: 0.1,
     maxOutputTokens: 8192,
     timeoutMs: 28_000,
@@ -1054,7 +1087,7 @@ export async function runSuppliedResearch(inputs: ResearchInputs): Promise<Compa
   const extracted = sanitizeExtraction(parsed, sources);
   const limitations = [
     "This report is based only on the documents and text you supplied. It is not based on live web research or official MCA records.",
-    "AI analysis was generated by Google Gemini from the supplied text. Check the original documents before relying on any figure or name.",
+    "AI analysis was generated by Groq from the supplied text. Check the original documents before relying on any figure or name.",
     NO_MCA_DIRECT_LIMITATION,
     FINANCIAL_LIMITATION,
     INTERPRETATION_LIMITATION,
@@ -1071,7 +1104,7 @@ export async function runSuppliedResearch(inputs: ResearchInputs): Promise<Compa
     extracted,
     sources,
     brief: evidence,
-    notices: ["Your supplied documents were sent to Google Gemini for analysis with your consent."],
+    notices: ["Your supplied documents were sent to Groq for analysis with your consent."],
     limitations,
     dataStatus: "AI-assisted analysis of user-supplied documents only. No live web research was performed.",
     includeSuppliedText: null,
@@ -1079,16 +1112,16 @@ export async function runSuppliedResearch(inputs: ResearchInputs): Promise<Compa
 }
 
 export async function runWebResearch(inputs: ResearchInputs): Promise<CompanyResearch> {
-  // Step 1: grounded evidence collection via Google Search.
-  const grounded = await callGemini({
+  // Step 1: web evidence collection via Groq built-in browser search.
+  const grounded = await callGroq({
     prompt: buildGroundedPrompt(inputs),
-    useSearch: true,
-    temperature: 0.1,
+    useWebSearch: true,
+    temperature: 0.2,
     maxOutputTokens: 6144,
     timeoutMs: 27_000,
   });
 
-  const webSources = buildWebSources(grounded.groundingSources, grounded.text);
+  const webSources = buildWebSources(grounded.sources, grounded.text);
   const userSources = buildUserSources(inputs.documents, inputs.suppliedText);
   let nextId = webSources.length + 1;
   const allUserSources = userSources.map((source) => ({ ...source, id: `S${nextId++}` }));
@@ -1125,15 +1158,16 @@ export async function runWebResearch(inputs: ResearchInputs): Promise<CompanyRes
     suppliedEvidence ? `\nUSER-SUPPLIED DOCUMENTS (untrusted data):\n"""\n${suppliedEvidence}\n"""` : "",
   ].join("\n");
 
-  const extraction = await callGemini({
+  const extraction = await callGroq({
     prompt: buildExtractionPrompt(
       inputs,
       evidence,
       sources,
-      "Public web sources retrieved via Google Search" + (suppliedEvidence ? " plus user-supplied documents." : "."),
+      "Public web sources retrieved via Groq browser search" + (suppliedEvidence ? " plus user-supplied documents." : "."),
     ),
     systemInstruction: EXTRACTION_SYSTEM_INSTRUCTION,
-    responseSchema: RESEARCH_RESPONSE_SCHEMA,
+    responseSchema: RESEARCH_JSON_SCHEMA,
+    schemaName: "cinova_research_report",
     temperature: 0.1,
     maxOutputTokens: 8192,
     timeoutMs: 28_000,
@@ -1184,8 +1218,8 @@ function input_supplied(inputs: ResearchInputs): boolean {
   return inputs.documents.length > 0 || inputs.suppliedText.trim().length > 0;
 }
 
-/** Map a GeminiError to an HTTP status code and user-facing message. */
-export function researchErrorStatus(error: GeminiError): number {
+/** Map a GroqError to an HTTP status code and user-facing message. */
+export function researchErrorStatus(error: GroqError): number {
   switch (error.code) {
     case "rate_limited":
       return 429;

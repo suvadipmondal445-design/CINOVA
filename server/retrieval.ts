@@ -4,7 +4,7 @@ import type { EvidenceChunk } from "../src/types/research";
  * Lightweight lexical retrieval (BM25-style scoring) for source-grounded chat.
  *
  * The Copilot receives the selected company's evidence chunks, retrieves the
- * most relevant few for each question, and sends only those chunks to Gemini.
+ * most relevant few for each question, and sends only those chunks to Groq.
  * This keeps prompts small and focused and avoids mixing unrelated companies.
  */
 

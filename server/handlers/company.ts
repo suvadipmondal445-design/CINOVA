@@ -16,7 +16,7 @@ import {
   decodeIfIdentifier,
   identityFromDecode,
 } from "../research.js";
-import { callGemini, GeminiError, getAiConfig } from "../gemini.js";
+import { callGroq, GroqError, getAiConfig } from "../groq.js";
 import type { CompanyIdentity, OfficialLink } from "../../src/types/research";
 
 const OFFICIAL_LINKS: OfficialLink[] = [
@@ -71,7 +71,7 @@ function safeWebsite(value: string | null | undefined): string | null {
  * POST /api/company
  * Body: { identifier?, query? }
  *
- * Resolves a company identity from public sources when Gemini is configured,
+ * Resolves a company identity from public sources when Groq is configured,
  * and always returns local structural decoding + official MCA links.
  */
 export const companyHandler: ApiHandler = async (req) => {
@@ -133,16 +133,16 @@ export const companyHandler: ApiHandler = async (req) => {
   ].join("\n");
 
   try {
-    const result = await callGemini({
+    const result = await callGroq({
       prompt,
-      useSearch: true,
-      temperature: 0.1,
+      useWebSearch: true,
+      temperature: 0.2,
       maxOutputTokens: 1024,
       timeoutMs: 25_000,
     });
 
     const parsed = parseIdentitySummary(result.text);
-    const sources = buildWebSources(result.groundingSources, result.text);
+    const sources = buildWebSources(result.sources, result.text);
 
     const identity: CompanyIdentity = {
       ...baseIdentity,
@@ -170,7 +170,7 @@ export const companyHandler: ApiHandler = async (req) => {
         : "No company match found in public sources. Check the spelling, or provide company documents for analysis.",
     });
   } catch (error) {
-    if (error instanceof GeminiError) {
+    if (error instanceof GroqError) {
       let status = 502;
       let code: "rate_limited" | "timeout" | "ai_unavailable" | "upstream_error" | "invalid_response" = "upstream_error";
       if (error.code === "rate_limited") {

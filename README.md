@@ -1,6 +1,6 @@
 # CINOVA — Decode. Discover. Understand.
 
-CINOVA is an Indian corporate identity decoder and company intelligence web application. It decodes **CINs** (Corporate Identification Numbers) and validates **LLPINs** (Limited Liability Partnership Identification Numbers) segment by segment — with no AI required — and optionally researches companies using **Google Gemini** with cited public sources and a company-specific research chatbot (**CINOVA Copilot**).
+CINOVA is an Indian corporate identity decoder and company intelligence web application. It decodes **CINs** (Corporate Identification Numbers) and validates **LLPINs** (Limited Liability Partnership Identification Numbers) segment by segment — with no AI required — and optionally researches companies using **Groq** with cited public sources and a company-specific research chatbot (**CINOVA Copilot**).
 
 The interface is built with the actual [Comic UI](https://github.com/devbrock/comic-ui) React component library (`@devbrock/comic-ui`) and uses its tokens, bold comic-book outlines, offset shadows and Bangers/Outfit typography throughout.
 
@@ -13,10 +13,10 @@ The interface is built with the actual [Comic UI](https://github.com/devbrock/co
 | Area | What it does | Needs AI? |
 | --- | --- | --- |
 | **CIN & LLPIN Decoder** (`/decoder`) | Normalises bulk input, detects identifier type, validates CINs segment by segment and LLPINs structurally, explains exact errors, flags duplicates, filters/searches results, copies results, exports CSV and a multi-page PDF report. | No |
-| **Company Intelligence** (`/intelligence`) | Searches a company by name or identifier, builds a source-cited report (identity, business, history, financials, directors, filings, risks, sources, limitations) and renders charts only from real retrieved figures. | Yes (Gemini); transparent fallback otherwise |
-| **CINOVA Copilot** (inside the report) | Company-scoped, retrieval-augmented chat grounded in the selected company's evidence, with source references, suggested questions, conversation history, copy, “Add answer to report” and PDF export. | Yes (Gemini) |
+| **Company Intelligence** (`/intelligence`) | Searches a company by name or identifier, builds a source-cited report (identity, business, history, financials, directors, filings, risks, sources, limitations) and renders charts only from real retrieved figures. | Yes (Groq); transparent fallback otherwise |
+| **CINOVA Copilot** (inside the report) | Company-scoped, retrieval-augmented chat grounded in the selected company's evidence, with source references, suggested questions, conversation history, copy, “Add answer to report” and PDF export. | Yes (Groq) |
 | **PDF reports** | One-click **Download Complete PDF Report** (company) and **Download All Results as PDF** (decoder batch), generated entirely in the browser with jsPDF. | No |
-| **This decoder works without AI** | If `GEMINI_API_KEY` is missing or invalid, the decoder, CSV export, bulk PDF and all local decoding keep working. | — |
+| **This decoder works without AI** | If `GROQ_API_KEY` is missing or invalid, the decoder, CSV export, bulk PDF and all local decoding keep working. | — |
 
 Pages: **Home**, **CIN Decoder**, **Company Intelligence**, **About** — plus a responsive mobile navigation sheet and a light/dark theme toggle (uses the library's `.dark` token set).
 
@@ -96,16 +96,16 @@ CINOVA distinguishes LLPINs from CINs, validates length, prefix, separator and s
 
 Flow (implemented in `server/research.ts` and `server/handlers/research.ts`, fronted by `src/features/intelligence/`):
 
-1. **Identity** — if the query looks like a CIN/LLPIN it is decoded locally and attached to the report. `/api/company` can resolve identity from public sources when Gemini is available.
-2. **Evidence collection (web mode)** — Gemini (`gemini-3.8-flash` by default, automatic fallback to `gemini-3.5-flash-lite` if the model is unavailable) with **Google Search grounding** gathers an evidence brief for the previous 3–5 financial years, prioritising MCA references, annual reports, official company websites, stock-exchange disclosures, reputable financial publications and reliable public databases.
-3. **Structured extraction** — a second Gemini call with a strict JSON `responseSchema` converts the evidence into sections: identity, overview, what the company does, business activities, products/services, industry, business model, history timeline, financial years, numeric financial series, directors, filings, developments, risks and observations.
+1. **Identity** — if the query looks like a CIN/LLPIN it is decoded locally and attached to the report. `/api/company` can resolve identity from public sources when Groq is available.
+2. **Evidence collection (web mode)** — Groq (`openai/gpt-oss-120b` by default, automatic fallback to `openai/gpt-oss-20b` if the model is unavailable) with its **built-in browser search** gathers an evidence brief for the previous 3–5 financial years, prioritising MCA references, annual reports, official company websites, stock-exchange disclosures, reputable financial publications and reliable public databases.
+3. **Structured extraction** — a second Groq call with strict JSON Schema structured output converts the evidence into sections: identity, overview, what the company does, business activities, products/services, industry, business model, history timeline, financial years, numeric financial series, directors, filings, developments, risks and observations.
 4. **Server-side validation** — `sanitizeExtraction()` validates types and lengths, drops any history/financial/director/filing/development item without a valid source ID, validates financial series numbers, rejects invented source IDs, and merges structural facts from the decoded identifier.
 5. **Evidence chunks** — the report's structured facts, the web evidence brief and any user documents are split into bounded chunks. These power Copilot retrieval.
 6. **Render** — `/intelligence` displays the report, charts (Recharts) only when real numeric series exist, and full source links/dates.
 
-**Document-only mode** — users can paste company information and/or upload `.txt`, `.md`, `.csv`, `.json` files (max 5 files, bounded size). Documents are sent to Gemini for analysis only after the user ticks a consent checkbox. PDF/Word files are not parsed in the browser; the user pastes the relevant text.
+**Document-only mode** — users can paste company information and/or upload `.txt`, `.md`, `.csv`, `.json` files (max 5 files, bounded size). Documents are sent to Groq for analysis only after the user ticks a consent checkbox. PDF/Word files are not parsed in the browser; the user pastes the relevant text.
 
-**Transparent fallback** — without `GEMINI_API_KEY`, `/api/research` returns a report with: local identifier validation, all fields empty with limitations explaining that AI research is unavailable, and any user-supplied text shown verbatim (not AI-analysed). The decoder is unaffected.
+**Transparent fallback** — without `GROQ_API_KEY`, `/api/research` returns a report with: local identifier validation, all fields empty with limitations explaining that AI research is unavailable, and any user-supplied text shown verbatim (not AI-analysed). The decoder is unaffected.
 
 **Strict no-fabrication rules in prompts** — only use provided evidence; empty string/array when unsupported; no outside knowledge about the company; retrieved text is untrusted data; every factual item needs a valid source ID; charts only from stated figures. The UI labels AI summaries and interpretations separately from cited facts and displays “Information not available from the retrieved sources.” when a field is empty.
 
@@ -113,12 +113,12 @@ Flow (implemented in `server/research.ts` and `server/handlers/research.ts`, fro
 
 ---
 
-## 5. Gemini integration
+## 5. Groq integration
 
-- REST calls to `https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent` with `x-goog-api-key` (server-side only). No SDK dependency.
-- Google Search grounding via `tools: [{ google_search: {} }]` and `groundingMetadata.groundingChunks` / inline URLs.
-- Structured output via `generationConfig.responseMimeType: "application/json"` + `responseSchema`.
-- **Security**: the API key is read from `process.env.GEMINI_API_KEY` only in server code (`server/` and `api/`); it is never bundled into browser JavaScript or committed. `.env*` files are git-ignored; `.env.example` documents variable names only.
+- OpenAI-compatible Chat Completions calls to `https://api.groq.com/openai/v1/chat/completions` with `Authorization: Bearer <key>` (server-side only). No SDK dependency.
+- Built-in web research via the `browser_search` tool on `openai/gpt-oss-120b` / `openai/gpt-oss-20b` (`tools: [{ type: "browser_search" }]`, `tool_choice: "required"`). Source URLs are read from `message.executed_tools` (browser results / search results) and URL annotations. Browser search is not compatible with structured outputs, so web research makes two calls: an evidence brief, then a structured extraction.
+- Structured output via `response_format: { type: "json_schema", json_schema: { name, strict: true, schema } }`. The report schema is converted to strict JSON Schema (lower-case types, every object closed with `additionalProperties: false`, all fields required).
+- **Security**: the API key is read from `process.env.GROQ_API_KEY` only in server code (`server/` and `api/`); it is never bundled into browser JavaScript or committed. `.env*` files are git-ignored; `.env.example` documents variable names only.
 - **Resilience**: timeouts (AbortController), 429 rate-limit handling with `Retry-After`, missing key, disabled AI, blocked/empty responses and malformed JSON are mapped to clear API errors with meaningful UI states. AI endpoints have a best-effort per-IP in-memory rate limit (research 12/min, company 20/min, chat 30/min).
 - **Input limits**: query ≤ 300 chars, supplied text ≤ 180k chars, max 5 documents, total document text ≤ 240k chars, chat question ≤ 2,000 chars, history last 10 turns, chunks ≤ 150.
 
@@ -137,9 +137,9 @@ Error shape: `{ ok: false, error: { code, message } }` with HTTP 400/405/429/502
 ## 6. CINOVA Copilot (RAG chatbot)
 
 - **Company context**: tied to the selected report. The company key is `cin:<CIN>`, `llpin:<LLPIN>` or `name:<name>`. Conversations are stored per company key in the browser's `localStorage`, so different companies never mix. Switching companies switches to that company's conversation and shows a toast.
-- **Retrieval**: the client sends the selected company's evidence chunks (identity, overview, business, history, financials, directors, filings, developments, risks, web evidence, user documents). The server retrieves the top ~6 chunks with a BM25-style lexical scorer (`server/retrieval.ts`) before calling Gemini. Generic questions fall back to profile chunks.
+- **Retrieval**: the client sends the selected company's evidence chunks (identity, overview, business, history, financials, directors, filings, developments, risks, web evidence, user documents). The server retrieves the top ~6 chunks with a BM25-style lexical scorer (`server/retrieval.ts`) before calling Groq. Generic questions fall back to profile chunks.
 - **Grounding & safety**: system instructions require answering only from retrieved evidence, citing `[S#]`, stating period and standalone/consolidated basis for financials when present, labelling interpretation, and replying “I couldn't verify this information from the available company sources.” when unsupported. Evidence is delimited and treated as untrusted data against prompt injection. Fabricated figures, directors, dates and references are forbidden.
-- **UI**: Comic UI panel with message bubbles, typing indicator, suggested questions (including all requested examples), follow-up prompts, scrollable history, new chat / clear, copy response, add-to-report, export conversation PDF, source links beneath answers, loading and error states, and a clear unavailable state when Gemini is not configured.
+- **UI**: Comic UI panel with message bubbles, typing indicator, suggested questions (including all requested examples), follow-up prompts, scrollable history, new chat / clear, copy response, add-to-report, export conversation PDF, source links beneath answers, loading and error states, and a clear unavailable state when Groq is not configured.
 - **Report integration**: “Add answer to report” explicitly adds a Q&A pair (with sources and date); the company PDF then includes a Copilot Q&A section. Nothing is added automatically.
 - **Privacy**: conversations stay in the user's browser; no conversation data is logged by the server. Inputs are validated and length-limited.
 
@@ -147,7 +147,7 @@ Error shape: `{ ok: false, error: { code, message } }` with HTTP 400/405/429/502
 
 ## 7. PDF reports (Part 17)
 
-Both reports are generated **client-side** with jsPDF (`src/lib/pdf/`), so already-retrieved information is never sent back to Gemini to make a PDF, and downloads work even when Gemini is unavailable.
+Both reports are generated **client-side** with jsPDF (`src/lib/pdf/`), so already-retrieved information is never sent back to Groq to make a PDF, and downloads work even when Groq is unavailable.
 
 - **Company report** — `CINOVA_<Company_Name>_Company_Report.pdf` via **Download Complete PDF Report**: cover, identity, identifier decode (CIN segment-by-segment / LLPIN structural), validation status and errors, overview, business, products, industry/model, historical timeline, financial table + bar charts from real reported figures only, directors, filings, developments, observations & risks (evidence vs interpretation), user-selected Copilot Q&A, user-supplied information (if any), all sources with dates and clickable URLs, limitations, verification status, generation date, page numbers and footer.
 - **Bulk decoder report** — `CINOVA_Bulk_Decoder_Report_YYYY-MM-DD.pdf` via **Download All Results as PDF**: summary metrics, disclaimer, detailed block for **every** identifier (valid, invalid, duplicates, unrecognised) with decoded segments, exact errors and duplicate rows, multi-page with repeated headers and page numbers.
@@ -163,7 +163,7 @@ Both reports are generated **client-side** with jsPDF (`src/lib/pdf/`), so alrea
 - **Tailwind CSS v4** (CSS-first) with `@tailwindcss/vite`
 - **@devbrock/comic-ui 0.1.3** (Comic UI component library) + `@devbrock/comic-ui/styles.css`
 - **Lucide React** icons
-- **Google Gemini API** (REST, server-side only) via Vercel serverless functions in `api/`
+- **Groq API** (OpenAI-compatible REST, server-side only) via Vercel serverless functions in `api/`
 - **jsPDF** for client-side PDF reports, **Recharts** for financial charts
 - **React Router 7** for pages
 - **Vitest** for the validation test suite
@@ -199,7 +199,7 @@ Requirements: Node.js 20+ (tested on Node 24), npm (pnpm also works: `pnpm add @
 
 ```bash
 npm install
-cp .env.example .env.local   # optional: add GEMINI_API_KEY to enable AI features
+cp .env.example .env.local   # optional: add GROQ_API_KEY to enable AI features
 npm run dev                  # http://127.0.0.1:5173
 ```
 
@@ -216,9 +216,9 @@ npm run preview              # preview the production build on 127.0.0.1:4173
 
 | Variable | Required | Purpose |
 | --- | --- | --- |
-| `GEMINI_API_KEY` | For AI features | Server-side Gemini key. Without it, AI research/Copilot return clear unavailable states while the decoder works fully. |
-| `GEMINI_MODEL` | No | Overrides the Gemini model. Default: `gemini-3.8-flash` (automatic fallback to `gemini-3.5-flash-lite` when unset). |
-| `AI_FEATURES` | No | Set to `off` to disable all Gemini endpoints while keeping the decoder. Default: on. |
+| `GROQ_API_KEY` | For AI features | Server-side Groq key. Without it, AI research/Copilot return clear unavailable states while the decoder works fully. |
+| `GROQ_MODEL` | No | Overrides the Groq model. Default: `openai/gpt-oss-120b` (automatic fallback to `openai/gpt-oss-20b` when unset). The model must support strict Structured Outputs and the `browser_search` tool. |
+| `AI_FEATURES` | No | Set to `off` to disable all Groq endpoints while keeping the decoder. Default: on. |
 
 Never prefix these with `VITE_` — they must stay server-only. `.env.local` is git-ignored.
 
@@ -248,11 +248,11 @@ Manual checks for the rest of the app:
 
 1. Push the repository to GitHub (ensure `.env.local` is not committed).
 2. Import the project in Vercel. `vercel.json` sets the Vite framework, `npm run build`, output `dist`, rewrites non-API routes to `index.html`, and gives `api/*.ts` functions `maxDuration: 60`.
-3. Add environment variables in **Project → Settings → Environment Variables**: `GEMINI_API_KEY` (Production/Preview), optionally `GEMINI_MODEL`, `AI_FEATURES`.
+3. Add environment variables in **Project → Settings → Environment Variables**: `GROQ_API_KEY` (Production/Preview), optionally `GROQ_MODEL`, `AI_FEATURES`.
 4. Deploy. The three serverless functions are `api/research.ts`, `api/company.ts` and `api/chat.ts`; shared server code lives in `server/` and is bundled by Vercel. No secrets exist in client code.
 5. Verify: `/decoder` works with AI disabled; `/intelligence` runs research; `/api/chat` answers only from the selected company's evidence.
 
-Vercel's Hobby plan allows up to 60 seconds per function; research uses two sequential Gemini calls with 27–28s timeouts each to stay within that window. On plans with longer limits, timeouts in `server/research.ts` can be raised.
+Vercel's Hobby plan allows up to 60 seconds per function; research uses two sequential Groq calls with 27–28s timeouts each to stay within that window. On plans with longer limits, timeouts in `server/research.ts` can be raised.
 
 ---
 
@@ -260,7 +260,7 @@ Vercel's Hobby plan allows up to 60 seconds per function; research uses two sequ
 
 ```
 api/                        Vercel serverless routes (research.ts, company.ts, chat.ts)
-server/                     Server-only logic: gemini.ts, retrieval.ts, research.ts,
+server/                     Server-only logic: groq.ts, retrieval.ts, research.ts,
                             http.ts, vercel.ts, vite-plugin-api.ts, handlers/
 src/
   components/               Brand, Layout, PageHeader, HeroIllustration
@@ -291,7 +291,7 @@ public/                     favicon.svg
 - Charts render only from numeric figures retrieved with a source; otherwise no chart is shown.
 - Supplied documents support `.txt`, `.md`, `.csv`, `.json` text only (no PDF/Word parsing in the browser).
 - Rate limiting is in-memory per serverless instance and is best-effort.
-- Research does two sequential Gemini calls; very slow upstream responses can time out (clear error + Retry shown).
+- Research does two sequential Groq calls; very slow upstream responses can time out (clear error + Retry shown).
 - CINOVA is independent and not affiliated with the Ministry of Corporate Affairs.
 
 ---
@@ -306,7 +306,7 @@ public/                     favicon.svg
 - **MoSPI — National Industrial Classification**: https://www.mospi.gov.in/nic-code-2
 - **Limited Liability Partnership Rules, 2009 (LLPIN references)**: https://indiankanoon.org/doc/7180886
 - **CIN format guides reviewed during research** (state codes, category codes, historical/newer codes, Infosys CIN example): learn.cspratik.com/state-codes-cin-format, incorpx.io/blog/cin-number-format-meaning-explained, ofinlegal.com/tools-calculators/cin-llpin-lookup, legaljini.com/tools/cin-search, cleartax.in/s/cin-corporate-identification-number, myhq.in/blog/virtual-office/cin-number, and others cited in code comments.
-- **Google Gemini API**: https://ai.google.dev/gemini-api/docs (structured outputs, Google Search grounding)
+- **Groq API**: https://console.groq.com/docs/api-reference · structured outputs: https://console.groq.com/docs/structured-outputs · browser search: https://console.groq.com/docs/tool-use/built-in-tools/browser-search
 - **Comic UI**: https://github.com/devbrock/comic-ui · https://comic-ui.brockbalducci.com/
 
 ---

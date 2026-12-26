@@ -27,7 +27,7 @@ const PIPELINE = [
     step: "02",
     title: "Collect evidence",
     icon: Globe2,
-    text: "Gemini + Google Search grounding collects evidence from annual reports, exchange filings, financial news and reliable company databases for the last 3–5 years.",
+    text: "Groq's built-in browser search collects evidence from annual reports, exchange filings, financial news and reliable company databases for the last 3–5 years.",
   },
   {
     step: "03",
@@ -141,7 +141,7 @@ export function IntelligencePage() {
                 </ul>
                 <p className="mt-3 font-body text-xs text-muted-foreground">
                   Every factual item in the report is tied to a source ID. Items that cannot be tied to a retrieved
-                  source are removed, not guessed. Gemini&apos;s built-in knowledge is never treated as live research.
+                  source are removed, not guessed. The model&apos;s built-in knowledge is never treated as live research.
                 </p>
               </div>
             </ComicPanel>
@@ -154,7 +154,7 @@ export function IntelligencePage() {
                   <ShieldCheck className="h-5 w-5" aria-hidden="true" /> No key? No problem for decoding
                 </h3>
                 <p className="mt-3 font-body text-sm">
-                  Company research and CINOVA Copilot need a server-side <span className="cinova-mono font-bold">GEMINI_API_KEY</span>.
+                  Company research and CINOVA Copilot need a server-side <span className="cinova-mono font-bold">GROQ_API_KEY</span>.
                   Without it, this page returns a transparent fallback report: your identifier is still decoded
                   locally, and any documents or text you supply are shown exactly as provided — with no AI analysis.
                 </p>

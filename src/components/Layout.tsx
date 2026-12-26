@@ -111,7 +111,7 @@ export function Layout() {
                   ))}
                   <div className="mt-3 border-t-2 border-dashed border-ink pt-3 text-sm text-muted-foreground">
                     CIN &amp; LLPIN decoding works fully without AI. Company research needs a server-side
-                    Gemini API key.
+                    Groq API key.
                   </div>
                 </nav>
               </SheetContent>

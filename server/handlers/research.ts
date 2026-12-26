@@ -23,10 +23,10 @@ import {
   type InputDocument,
   type ResearchInputs,
 } from "../research.js";
-import { GeminiError, getAiConfig } from "../gemini.js";
+import { GroqError, getAiConfig } from "../groq.js";
 import type { ApiErrorCode } from "../../src/types/research";
 
-function mapGeminiError(error: GeminiError): { status: number; code: ApiErrorCode; message: string } {
+function mapGroqError(error: GroqError): { status: number; code: ApiErrorCode; message: string } {
   const status = researchErrorStatus(error);
   let code: ApiErrorCode = "upstream_error";
   if (error.code === "rate_limited") code = "rate_limited";
@@ -72,7 +72,7 @@ function readDocuments(value: unknown): DocumentsResult {
  * POST /api/research
  * Body: { query, mode?: "web" | "supplied", suppliedText?, documents?: [{ name, text }] }
  *
- * Never blocks the decoder: when Gemini is not configured this endpoint still
+ * Never blocks the decoder: when Groq is not configured this endpoint still
  * returns a transparent fallback report built from the identifier and any
  * user-supplied information.
  */
@@ -112,7 +112,7 @@ export const researchHandler: ApiHandler = async (req) => {
     aiModel: config.available ? config.defaultModel : null,
   };
 
-  // Transparent fallback when Gemini is not configured.
+  // Transparent fallback when Groq is not configured.
   if (!config.available) {
     const report = buildFallbackReport({
       query: effectiveQuery,
@@ -137,8 +137,8 @@ export const researchHandler: ApiHandler = async (req) => {
         : await runWebResearch(inputs);
     return jsonResponse(200, { ok: true, report, notice: report.notices[0] ?? null });
   } catch (error) {
-    if (error instanceof GeminiError) {
-      const mapped = mapGeminiError(error);
+    if (error instanceof GroqError) {
+      const mapped = mapGroqError(error);
       return errorResponse(mapped.status, mapped.code, mapped.message, error.retryAfterSeconds ? { "Retry-After": String(error.retryAfterSeconds) } : undefined);
     }
     console.error("[research] Unexpected error:", error instanceof Error ? error.message : String(error));

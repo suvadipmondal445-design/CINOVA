@@ -197,7 +197,7 @@ export function HomePage() {
             <CardHeader className="flex flex-row items-start justify-between gap-4 border-b-3 border-ink bg-hero-blue/15">
               <div>
                 <ComicBadge variant="default" color="secondary" iconBefore={<Building2 aria-hidden="true" />}>
-                  AI-assisted · Gemini + Google Search
+                  AI-assisted · Groq + browser search
                 </ComicBadge>
                 <CardTitle className="mt-3 font-display text-4xl tracking-wide sm:text-5xl">
                   2. Company Intelligence

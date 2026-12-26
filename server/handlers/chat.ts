@@ -9,7 +9,7 @@ import {
   rateLimitResponse,
 } from "../http.js";
 import { retrieveChunks, type RetrievedChunk } from "../retrieval.js";
-import { callGemini, GeminiError, getAiConfig, type GeminiHistoryTurn } from "../gemini.js";
+import { callGroq, GroqError, getAiConfig, type GroqHistoryTurn } from "../groq.js";
 import type { EvidenceChunk } from "../../src/types/research";
 import type { ChatSource, ChatHistoryTurn } from "../../src/types/chat";
 
@@ -117,7 +117,7 @@ function collectSources(retrieved: RetrievedChunk[]): ChatSource[] {
  * Body: { companyKey, companyName, question, history, chunks }
  *
  * Retrieval-augmented, company-scoped chat. Only the most relevant evidence
- * chunks for the question are sent to Gemini.
+ * chunks for the question are sent to Groq.
  */
 export const chatHandler: ApiHandler = async (req) => {
   if (req.method === "OPTIONS") return jsonResponse(204, null);
@@ -152,7 +152,7 @@ export const chatHandler: ApiHandler = async (req) => {
     return errorResponse(
       503,
       "ai_unavailable",
-      "CINOVA Copilot is unavailable because the Gemini API is not configured on the server. The CIN & LLPIN decoder still works without AI.",
+      "CINOVA Copilot is unavailable because the Groq API is not configured on the server. The CIN & LLPIN decoder still works without AI.",
     );
   }
 
@@ -187,16 +187,16 @@ export const chatHandler: ApiHandler = async (req) => {
     "Answer using only the evidence above. Cite sources with [S#]. If the evidence does not support the answer, say: \"I couldn't verify this information from the available company sources.\"",
   ].join("\n");
 
-  const geminiHistory: GeminiHistoryTurn[] = history.map((turn) => ({
-    role: turn.role === "assistant" ? "model" : "user",
+  const groqHistory: GroqHistoryTurn[] = history.map((turn) => ({
+    role: turn.role === "assistant" ? "assistant" : "user",
     text: turn.content,
   }));
 
   try {
-    const result = await callGemini({
+    const result = await callGroq({
       prompt,
       systemInstruction: COPILOT_SYSTEM_INSTRUCTION,
-      history: geminiHistory,
+      history: groqHistory,
       temperature: 0.2,
       maxOutputTokens: 2048,
       timeoutMs: 28_000,
@@ -215,7 +215,7 @@ export const chatHandler: ApiHandler = async (req) => {
       model: result.model,
     });
   } catch (error) {
-    if (error instanceof GeminiError) {
+    if (error instanceof GroqError) {
       let status = 502;
       let code: "rate_limited" | "timeout" | "ai_unavailable" | "upstream_error" | "invalid_response" = "upstream_error";
       if (error.code === "rate_limited") {
