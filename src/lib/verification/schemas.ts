@@ -1,0 +1,126 @@
+import { z } from "zod";
+
+/**
+ * Strict Zod schemas for CINOVA's deterministic, frontend-only verification engine.
+ *
+ * A structurally valid identifier does NOT prove registration. Only an exact
+ * match against an imported, authoritative, fresh registry dataset can produce
+ * VERIFIED (or INACTIVE for non-active legal statuses).
+ */
+
+export const VERIFICATION_STATUSES = [
+  "VERIFIED",
+  "NOT_FOUND",
+  "INVALID_FORMAT",
+  "INACTIVE",
+  "UNVERIFIED",
+  "CONFLICT",
+] as const;
+
+export const VerificationStatusSchema = z.enum(VERIFICATION_STATUSES);
+export type VerificationStatus = z.infer<typeof VerificationStatusSchema>;
+
+export const IdentifierTypeSchema = z.enum(["CIN", "LLPIN", "UNKNOWN"]);
+export type VerifiedIdentifierType = z.infer<typeof IdentifierTypeSchema>;
+
+export const EntityTypeSchema = z.enum(["Company", "LLP"]);
+export type RegistryEntityType = z.infer<typeof EntityTypeSchema>;
+
+export const RegistryRecordSchema = z.object({
+  /** Exact normalized lookup key (uppercase, spaces/hyphens removed, e.g. "AAB1234" or 21-char CIN). */
+  identifier: z.string().min(7).max(21),
+  /** Human-readable canonical form (e.g. "AAB-1234" for LLPIN, 21-char CIN for Company). */
+  displayIdentifier: z.string().min(7).max(24),
+  registeredName: z.string().trim().min(1).max(300),
+  entityType: EntityTypeSchema,
+  legalStatus: z.string().trim().min(1).max(120).nullable(),
+  incorporationDate: z.string().trim().max(80).nullable(),
+  registrationState: z.string().trim().max(120).nullable(),
+  roc: z.string().trim().max(160).nullable(),
+  source: z.string().trim().min(1).max(200),
+  sourceRecordId: z.string().trim().max(120).nullable(),
+  sourceUpdatedAt: z.string().trim().max(64).nullable(),
+  datasetVersion: z.string().trim().min(1).max(100),
+});
+export type RegistryRecord = z.infer<typeof RegistryRecordSchema>;
+
+export const RegistryMetadataSchema = z.object({
+  datasetId: z.string().min(1).max(120),
+  datasetName: z.string().trim().min(1).max(200),
+  datasetVersion: z.string().trim().min(1).max(100),
+  sourceName: z.string().trim().min(1).max(200),
+  /** ISO date string (YYYY-MM-DD or full ISO) indicating when the source dataset was generated. */
+  sourceUpdatedAt: z.string().trim().max(64).nullable(),
+  /** ISO timestamp indicating when the user imported this dataset into the browser. */
+  importedAt: z.string().min(1).max(64),
+  recordCount: z.number().int().min(0),
+  activeCount: z.number().int().min(0),
+  inactiveCount: z.number().int().min(0),
+  conflictCount: z.number().int().min(0),
+  rejectedCount: z.number().int().min(0),
+  /**
+   * True only when the user declares this dataset is a complete snapshot of the
+   * covered registry. When false, missing records return UNVERIFIED instead of NOT_FOUND.
+   */
+  isComplete: z.boolean(),
+  fileName: z.string().trim().min(1).max(260),
+  format: z.enum(["csv", "json", "zip"]),
+  storageBackend: z.enum(["indexeddb", "memory"]),
+});
+export type RegistryMetadata = z.infer<typeof RegistryMetadataSchema>;
+
+export const VerificationIssueSchema = z.object({
+  segment: z.string(),
+  code: z.string(),
+  message: z.string(),
+});
+
+export const VerificationResultSchema = z.object({
+  /** Original raw input string as provided by the user (preserved for auditing). */
+  input: z.string(),
+  /** Normalized exact lookup key (uppercase, spaces & hyphens removed; no char substitutions). */
+  normalizedIdentifier: z.string(),
+  identifierType: IdentifierTypeSchema,
+  structurallyValid: z.boolean(),
+  verificationStatus: VerificationStatusSchema,
+  registeredName: z.string().nullable(),
+  entityType: EntityTypeSchema.nullable(),
+  legalStatus: z.string().nullable(),
+  incorporationDate: z.string().nullable(),
+  registrationState: z.string().nullable(),
+  roc: z.string().nullable(),
+  source: z.string().nullable(),
+  sourceRecordId: z.string().nullable(),
+  datasetVersion: z.string().nullable(),
+  datasetUpdatedAt: z.string().nullable(),
+  lastVerifiedAt: z.string().nullable(),
+  message: z.string(),
+  ambiguousCharacters: z.array(z.string()),
+  conflictDetails: z.array(z.string()).optional(),
+  issues: z.array(VerificationIssueSchema),
+});
+export type VerificationResult = z.infer<typeof VerificationResultSchema>;
+
+/**
+ * Schema for AI-assisted identifier extraction (e.g. from OCR or pasted text).
+ * IMPORTANT: extraction_confidence is NEVER registration confidence!
+ */
+export const AiIdentifierExtractionSchema = z.object({
+  extracted_identifier: z.string().trim().min(1).max(40),
+  identifier_type: IdentifierTypeSchema,
+  extraction_confidence: z.number().min(0).max(1),
+  needs_manual_review: z.boolean(),
+});
+export type AiIdentifierExtraction = z.infer<typeof AiIdentifierExtractionSchema>;
+
+/**
+ * Schema for supplementary discovery records (e.g. Tavily/web findings).
+ * These records are NEVER authoritative and NEVER authorize VERIFIED status.
+ */
+export const SupplementarySourceSchema = z.object({
+  title: z.string().trim().min(1).max(300),
+  url: z.string().url().max(1000),
+  snippet: z.string().max(1200).optional(),
+  authority: z.literal("supplementary"),
+});
+export type SupplementarySource = z.infer<typeof SupplementarySourceSchema>;

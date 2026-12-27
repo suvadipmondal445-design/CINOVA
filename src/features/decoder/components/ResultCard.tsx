@@ -1,24 +1,38 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   AlertTriangle,
   Building2,
   CheckCircle2,
   Copy,
+  Database,
   ExternalLink,
   Hash,
   Layers,
   Loader2,
   RotateCcw,
   Search,
+  ShieldAlert,
   Telescope,
   XCircle,
 } from "lucide-react";
 import { Button, ComicBadge, CopyButton } from "@devbrock/comic-ui";
 import type { CinSegmentBreakdown, DecodedIdentifier } from "../../../types/corporate";
 import type { CompanyResponse } from "../../../types/research";
+import { useRegistry } from "../../../lib/registry/RegistryContext";
+import { verifyIdentifier } from "../../../lib/verification/engine";
+import type { VerificationStatus } from "../../../lib/verification/schemas";
 import { ApiClientError, resolveCompanyIdentity } from "../../../lib/research/api-client";
 import { resultToText } from "../../../lib/validation";
+
+const STATUS_BADGE_STYLE: Record<VerificationStatus, { label: string; className: string }> = {
+  VERIFIED: { label: "VERIFIED", className: "bg-gamma-green text-white border-ink" },
+  INVALID_FORMAT: { label: "INVALID FORMAT", className: "bg-hero-red text-white border-ink" },
+  NOT_FOUND: { label: "NOT FOUND", className: "bg-destructive/90 text-white border-ink" },
+  INACTIVE: { label: "INACTIVE", className: "bg-muted text-foreground border-ink" },
+  UNVERIFIED: { label: "UNVERIFIED", className: "bg-hero-yellow text-[#0d0d0d] border-ink" },
+  CONFLICT: { label: "CONFLICT", className: "bg-cosmic-orange text-[#0d0d0d] border-ink" },
+};
 
 interface ResultCardProps {
   result: DecodedIdentifier;
@@ -208,8 +222,13 @@ function LlpinBreakdownView({ result }: { result: DecodedIdentifier }) {
 }
 
 export function ResultCard({ result, autoLookup = false }: ResultCardProps) {
-  const statusLabel = result.valid ? "VALID FORMAT" : "INVALID FORMAT";
-  const typeLabel = result.type === "UNKNOWN" ? "UNRECOGNISED" : result.type;
+  const { index: registryIndex, metadata: registryMeta } = useRegistry();
+  const verification = useMemo(
+    () => verifyIdentifier(result.input, registryIndex, registryMeta),
+    [result.input, registryIndex, registryMeta],
+  );
+  const badgeStyle = STATUS_BADGE_STYLE[verification.verificationStatus];
+  const typeLabel = verification.identifierType === "UNKNOWN" ? "UNRECOGNISED" : verification.identifierType;
   const canLookup = result.valid && (result.type === "CIN" || result.type === "LLPIN");
 
   const [lookup, setLookup] = useState<LookupState>(() => {
@@ -277,10 +296,18 @@ export function ResultCard({ result, autoLookup = false }: ResultCardProps) {
               <Hash className="h-3 w-3" aria-hidden="true" />
               {result.row}
             </span>
-            <ComicBadge variant="default" color={result.valid ? "gamma" : "destructive"}>
-              {result.valid ? <CheckCircle2 aria-hidden="true" /> : <XCircle aria-hidden="true" />}
-              {statusLabel}
-            </ComicBadge>
+            <span
+              className={`inline-flex items-center gap-1 border-2 px-2 py-0.5 font-body text-[11px] font-extrabold uppercase tracking-wide shadow-panel ${badgeStyle.className}`}
+            >
+              {verification.verificationStatus === "VERIFIED" ? (
+                <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : verification.verificationStatus === "INVALID_FORMAT" || verification.verificationStatus === "NOT_FOUND" ? (
+                <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : (
+                <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              {badgeStyle.label}
+            </span>
             <ComicBadge variant="default" color={result.type === "LLPIN" ? "mutant" : result.type === "CIN" ? "secondary" : "accent"}>
               {typeLabel}
             </ComicBadge>
@@ -333,10 +360,10 @@ export function ResultCard({ result, autoLookup = false }: ResultCardProps) {
                   <Search className="h-3.5 w-3.5" aria-hidden="true" />
                 )}
                 {lookup.status === "loading"
-                  ? "Identifying…"
+                  ? "Searching…"
                   : lookup.status === "done"
-                    ? "Refresh identity"
-                    : "Identify company"}
+                    ? "Refresh web refs"
+                    : "Supplementary web refs"}
               </Button>
               <Button asChild variant="heroBlue" size="sm">
                 <Link to={`/intelligence?q=${encodeURIComponent(result.normalized)}`}>
@@ -350,6 +377,77 @@ export function ResultCard({ result, autoLookup = false }: ResultCardProps) {
       </header>
 
       <div className="space-y-4 p-4">
+        {/* DETERMINISTIC REGISTRY VERIFICATION PANEL (SINGLE SOURCE OF TRUTH) */}
+        <div className="border-2 border-ink bg-background p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-dashed border-ink/40 pb-2">
+            <span className="flex items-center gap-1.5 font-body text-[11px] font-extrabold uppercase tracking-wider">
+              <Database className="h-3.5 w-3.5" aria-hidden="true" />
+              Deterministic Registry Verification
+            </span>
+            <span className="font-body text-[10px] font-semibold text-muted-foreground">
+              Exact key: <span className="cinova-mono font-bold text-foreground">{verification.normalizedIdentifier || "—"}</span>
+            </span>
+          </div>
+
+          <dl className="mt-2.5 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="border border-ink/30 bg-card px-2.5 py-1.5">
+              <dt className="font-body text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Original input</dt>
+              <dd className="cinova-mono break-all text-xs font-semibold">{verification.input || "—"}</dd>
+            </div>
+            <div className="border border-ink/30 bg-card px-2.5 py-1.5">
+              <dt className="font-body text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Structural validity</dt>
+              <dd className="font-body text-xs font-semibold">{verification.structurallyValid ? "Valid format" : "Invalid format"}</dd>
+            </div>
+            <div className="border border-ink/30 bg-card px-2.5 py-1.5">
+              <dt className="font-body text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Registered name (verified only)</dt>
+              <dd className="font-body text-xs font-bold">
+                {(verification.verificationStatus === "VERIFIED" || verification.verificationStatus === "INACTIVE") && verification.registeredName ? (
+                  verification.registeredName
+                ) : (
+                  <span className="font-normal italic text-muted-foreground">null — not verified</span>
+                )}
+              </dd>
+            </div>
+            <div className="border border-ink/30 bg-card px-2.5 py-1.5">
+              <dt className="font-body text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Legal status</dt>
+              <dd className="font-body text-xs font-semibold">
+                {verification.legalStatus ?? <span className="font-normal italic text-muted-foreground">null</span>}
+              </dd>
+            </div>
+          </dl>
+
+          <p className="mt-2 font-body text-xs text-foreground">{verification.message}</p>
+
+          {(verification.source || verification.datasetVersion || verification.datasetUpdatedAt) && (
+            <p className="mt-1 font-body text-[11px] text-muted-foreground">
+              Source: {verification.source ?? "—"}
+              {verification.datasetVersion ? ` · Dataset v${verification.datasetVersion}` : ""}
+              {verification.datasetUpdatedAt ? ` · Snapshot: ${verification.datasetUpdatedAt}` : ""}
+            </p>
+          )}
+
+          {verification.conflictDetails && verification.conflictDetails.length > 0 && (
+            <div className="mt-2 border-2 border-ink bg-cosmic-orange/25 p-2 font-body text-xs">
+              <p className="font-extrabold">Conflicting registry records (manual MCA check required):</p>
+              <ul className="mt-1 list-disc space-y-0.5 pl-4">
+                {verification.conflictDetails.map((detail, idx) => (
+                  <li key={`${detail}-${idx}`}>{detail}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {verification.ambiguousCharacters.length > 0 && (
+            <div className="mt-2 flex items-start gap-1.5 border border-ink bg-hero-yellow/30 p-2 font-body text-[11px]">
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>
+                <strong>Ambiguous OCR characters detected (not auto-corrected):</strong>{" "}
+                {verification.ambiguousCharacters.join(" · ")}
+              </span>
+            </div>
+          )}
+        </div>
+
         {canLookup && lookup.status === "loading" && (
           <div
             className="flex items-center gap-2.5 border-2 border-ink bg-hero-yellow/25 p-3 font-body text-sm"
@@ -362,22 +460,20 @@ export function ResultCard({ result, autoLookup = false }: ResultCardProps) {
         )}
 
         {canLookup && lookup.status === "done" && resolvedName && (
-          <div className="cinova-pop border-3 border-ink bg-hero-yellow/25 p-3.5 shadow-panel">
+          <div className="cinova-pop border-2 border-dashed border-ink bg-hero-yellow/15 p-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-2">
                 <Building2 className="h-5 w-5 shrink-0" aria-hidden="true" />
                 <div className="min-w-0">
                   <p className="font-body text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">
-                    Identified {result.type === "LLPIN" ? "LLP" : "company"} (public sources)
+                    Supplementary web discovery (UNVERIFIED — not proof of registration)
                   </p>
-                  <p className="break-words font-display text-2xl leading-tight tracking-wide">{resolvedName}</p>
+                  <p className="break-words font-display text-xl leading-tight tracking-wide">{resolvedName}</p>
                 </div>
               </div>
-              {resolvedIdentity?.companyStatus && (
-                <ComicBadge variant="default" color={/active/i.test(resolvedIdentity.companyStatus) ? "gamma" : "accent"}>
-                  {resolvedIdentity.companyStatus}
-                </ComicBadge>
-              )}
+              <ComicBadge variant="default" color="accent">
+                Unverified hint
+              </ComicBadge>
             </div>
 
             {(resolvedIdentity?.incorporationDate || resolvedIdentity?.roc || resolvedIdentity?.industry || resolvedIdentity?.website) && (

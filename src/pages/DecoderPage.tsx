@@ -33,6 +33,7 @@ import {
 import { PageHeader } from "../components/PageHeader";
 import { useDecoder } from "../features/decoder/useDecoder";
 import { ResultCard } from "../features/decoder/components/ResultCard";
+import { RegistryManager } from "../features/decoder/components/RegistryManager";
 import { SummaryCards } from "../features/decoder/components/SummaryCards";
 import {
   FORMAT_DISCLAIMER,
@@ -139,12 +140,6 @@ export function DecoderPage() {
     setVisibleCount(PAGE_SIZE);
   }, [batch, filter, query]);
 
-  const validIdCount = useMemo(
-    () => (batch ? batch.results.filter((r) => r.valid && (r.type === "CIN" || r.type === "LLPIN")).length : 0),
-    [batch],
-  );
-  const autoLookupSmallBatch = validIdCount > 0 && validIdCount <= 3;
-
   const visible = filtered.slice(0, visibleCount);
 
   async function handleDecode() {
@@ -200,12 +195,16 @@ export function DecoderPage() {
   return (
     <div className="mx-auto w-full max-w-7xl px-4 py-8 sm:px-6 lg:py-10">
       <PageHeader
-        badge="Instant decode + company lookup"
+        badge="Deterministic verification · frontend-only"
         title="CIN & LLPIN Decoder"
-        subtitle="Paste one identifier per line. CINOVA validates every segment instantly, and looks up the registered company name from public sources (automatically for up to 3 identifiers, or on demand per card)."
+        subtitle="Paste one identifier per line. CINOVA validates format deterministically and verifies exact matches against your browser-imported authorized registry dataset. Zero fabricated company names, zero fuzzy matching."
         accent="yellow"
         icon={<Wand2 className="h-6 w-6 text-foreground" aria-hidden="true" />}
       />
+
+      <div className="mt-6">
+        <RegistryManager />
+      </div>
 
       {/* INPUT WORKSPACE */}
       <div className="mt-6 grid gap-6 lg:grid-cols-[1.2fr_0.8fr]">
@@ -525,7 +524,7 @@ export function DecoderPage() {
                   <ResultCard
                     key={`${result.row}-${result.normalized}`}
                     result={result}
-                    autoLookup={autoLookupSmallBatch}
+                    autoLookup={false}
                   />
                 ))}
               </div>

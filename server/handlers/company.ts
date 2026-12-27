@@ -295,8 +295,8 @@ export const companyHandler: ApiHandler = async (req) => {
       notice:
         aiNotice ??
         (found
-          ? "Identity information is from public sources. Verify on MCA before relying on it."
-          : "No company match found in public sources. Check the spelling, or provide company documents for analysis."),
+          ? "Supplementary public web discovery only (UNVERIFIED). Search results do not prove official registration — verify via an imported authoritative registry dataset or official MCA records."
+          : "No reliable public match found. Status remains UNVERIFIED — do not assume a name or registration status."),
     };
     if (identity.name) {
       identityCache.set(cacheKey, responsePayload);

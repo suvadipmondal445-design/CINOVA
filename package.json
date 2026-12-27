@@ -14,12 +14,14 @@
   },
   "dependencies": {
     "@devbrock/comic-ui": "^0.1.3",
+    "fflate": "^0.8.4",
     "jspdf": "^3.0.4",
     "lucide-react": "^0.462.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "react-router-dom": "^7.9.6",
-    "recharts": "^2.15.4"
+    "recharts": "^2.15.4",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.1.18",
