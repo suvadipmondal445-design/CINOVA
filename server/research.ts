@@ -1058,10 +1058,11 @@ export function buildFallbackReport(args: FallbackArgs): CompanyResearch {
 // AI research flows
 // ---------------------------------------------------------------------------
 
-// Structured extraction runs on a second production model. Groq rate limits
-// are per model, so step 1 (browser search) and step 2 (extraction) do not
-// share one token/request budget on the base plan. GROQ_MODEL overrides this.
-const EXTRACTION_MODEL = "openai/gpt-oss-20b";
+// Structured extraction runs on Qwen 3.8 27B. It supports strict JSON Schema
+// output, and Groq rate limits are per model, so step 1 (browser search on
+// gpt-oss-120b) and step 2 (extraction) do not share one token budget.
+// GROQ_MODEL overrides this.
+const EXTRACTION_MODEL = "qwen/qwen3.8-27b";
 
 function combineSuppliedEvidence(inputs: ResearchInputs, sources: ResearchSource[]): string {
   const parts: string[] = [];
@@ -1086,7 +1087,7 @@ export async function runSuppliedResearch(inputs: ResearchInputs): Promise<Compa
     schemaName: "cinova_research_report",
     model: EXTRACTION_MODEL,
     temperature: 0.1,
-    maxOutputTokens: 3584,
+    maxOutputTokens: 4096,
     timeoutMs: 28_000,
   });
   const parsed = parseJsonFromModel<unknown>(result.text);
@@ -1176,7 +1177,7 @@ export async function runWebResearch(inputs: ResearchInputs): Promise<CompanyRes
     schemaName: "cinova_research_report",
     model: EXTRACTION_MODEL,
     temperature: 0.1,
-    maxOutputTokens: 3584,
+    maxOutputTokens: 4096,
     timeoutMs: 28_000,
   });
 
