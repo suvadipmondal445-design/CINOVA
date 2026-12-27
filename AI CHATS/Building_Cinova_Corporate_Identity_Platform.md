@@ -1408,6 +1408,8 @@ Start the CINOVA report fix from scratch: in server/research.ts make the query r
 
 **User**
 
+/expport
+
 **Assistant**
 
 (no reply)
@@ -1425,6 +1427,7 @@ export the chat in a md file
 The chat is exported to `CINOVA_conversation_export.md` in the project root.
 
 What is in it:
+- The full conversation so far, with the user and assistant messages in order, each with its date.
 - Earlier turns, including the report fix work and the `/export` exchange.
 - Your last message ("export the chat in a md file") at the end.
 
@@ -1437,15 +1440,3 @@ Two things to know:
 - The export ends with your latest message. I could not reach a GitHub page for this file, so I did not confirm it is published anywhere.
 
 If you want a different filename, or a PDF or docx version, say which.
-
----
-
-## 27 Dec 2026, 7:10 pm
-
-**User**
-
-export the chat in a md file without these two
-
-**Assistant**
-
-(no reply)
