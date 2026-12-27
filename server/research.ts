@@ -217,24 +217,34 @@ const BUCKET_PATTERNS: Record<PlaceholderBucket, RegExp> = {
 };
 
 const COMPANY_SUFFIX_RE =
-  /([A-Z0-9][A-Za-z0-9&.,'’()\- ]{1,95}?\b(?:Private Limited|Pvt\.?\s*Ltd\.?|OPC Private Limited|Limited Liability Partnership|Limited|Ltd\.?|LLP|Foundation|Corporation|Corp\.?))/g;
+  /([A-Z0-9][A-Za-z0-9&.,'’()\- ]{1,95}?\b(?:Private Limited|Pvt\.?\s*Ltd\.?|OPC Private Limited|Limited Liability Partnership|Limited|Ltd\.?|LLP|Foundation|Corporation|Corp\.?))/gi;
 
 const REGISTRY_HOST_RE = /zaubacorp|tofler|instafinancials|cleartax|indiafilings|mca\.gov\.in|falconebiz|companydetails|allindiaitr|corpx|thecompanycheck/i;
 
 function cleanCandidateCompanyName(raw: string): string | null {
   let name = raw
-    .replace(/^(?:about|overview of|profile of|company details for|details of|welcome to)\s+/i, "")
+    // Strip leading labels / registry prefixes / CIN or LLPIN prefixes before the name.
+    .replace(/^(?:about|overview of|profile of|company details(?: for)?|details (?:of|for)|welcome to|search results for)\s+/i, "")
+    .replace(/^(?:zaubacorp|tofler|instafinancials|cleartax|indiafilings|falconebiz|thecompanycheck|companydetails|allindiaitr|corpx|mca)\s*[|\-–—:]\s*/i, "")
+    .replace(/^(?:cin|llpin)\s*[:\-]?\s*/i, "")
+    .replace(/^[LU]\d{5}[A-Z]{2}\d{4}[A-Z]{3}\d{6}\s*[|\-–—:,]*\s*/i, "")
+    .replace(/^[A-Z]{3}-\d{4}\s*[|\-–—:,]*\s*/i, "")
+    .replace(/^(?:is|was|are|the|a|an)\s+/i, "")
+    // Strip trailing page titles / separators / trailing CIN/LLPIN labels.
     .replace(/\s*\|\s*.*$/, "")
-    .replace(/\s+-\s+(?:company details|cin|llpin|overview|share price|zaubacorp|tofler|instafinancials|indiafilings|cleartax|financials|directors).*$/i, "")
-    .replace(/\b(?:CIN|LLPIN)\b.*$/i, "")
+    .replace(/\s+[–—-]\s+(?:company details|cin|llpin|overview|share price|zaubacorp|tofler|instafinancials|indiafilings|cleartax|falconebiz|thecompanycheck|financials|directors|mca).*$/i, "")
+    .replace(/\s*\(?(?:cin|llpin)\s*[:\-]?\s*[A-Z0-9\-]+\)?.*$/i, "")
+    .replace(/\s+[LU]\d{5}[A-Z]{2}\d{4}[A-Z]{3}\d{6}\b.*$/i, "")
     .replace(/\s+/g, " ")
-    .replace(/^[\s\-:|,.;'"`]+|[\s\-:|,.;'"`]+$/g, "")
+    .replace(/^[\s\-–—:|,.;'"`()]+|[\s\-–—:|,.;'"`()]+$/g, "")
     .trim();
   if (name.length < 4 || name.length > 110) return null;
-  if (/^(?:india|indian|company|private limited|limited|llp|ministry of corporate affairs|zaubacorp|tofler)$/i.test(name)) {
+  if (/^(?:india|indian|company|private limited|limited|llp|ministry of corporate affairs|zaubacorp|tofler|instafinancials|indiafilings|cleartax)$/i.test(name)) {
     return null;
   }
   if (/^https?:\/\//i.test(name)) return null;
+  if (/^[LU]\d{5}[A-Z]{2}\d{4}[A-Z]{3}\d{6}$/i.test(name)) return null;
+  if (/^[A-Z]{3}-\d{4}$/i.test(name)) return null;
   return name;
 }
 
@@ -1614,13 +1624,28 @@ export async function runWebResearch(inputs: ResearchInputs): Promise<CompanyRes
 
     // Stage 1: Identity lookup FIRST (especially critical when query is a CIN/LLPIN).
     const identityQuery = buildIdentityQuery(inputs.query, inputs.decoded);
-    const stage1Results = await searchWeb(identityQuery, {
+    let stage1Results = await searchWeb(identityQuery, {
       maxResults: 6,
       chunksPerSource: 2,
       maxContentChars: 900,
       timeoutMs: 12_000,
     });
     searchesRun += 1;
+
+    // Retry unquoted if the quoted CIN/LLPIN/name query returned no snippets.
+    if (stage1Results.length === 0 && elapsedMs() < 12_000) {
+      const fallbackQuery = isIdQuery
+        ? `${inputs.decoded!.normalized} company India`
+        : `${inputs.query.trim()} India company CIN`;
+      stage1Results = await searchWeb(fallbackQuery, {
+        maxResults: 6,
+        chunksPerSource: 2,
+        maxContentChars: 900,
+        timeoutMs: 10_000,
+      });
+      searchesRun += 1;
+    }
+
     bucketed.push({ bucket: "identity", results: stage1Results });
     allResults.push(...stage1Results);
 

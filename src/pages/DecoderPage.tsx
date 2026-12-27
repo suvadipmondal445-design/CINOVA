@@ -139,6 +139,12 @@ export function DecoderPage() {
     setVisibleCount(PAGE_SIZE);
   }, [batch, filter, query]);
 
+  const validIdCount = useMemo(
+    () => (batch ? batch.results.filter((r) => r.valid && (r.type === "CIN" || r.type === "LLPIN")).length : 0),
+    [batch],
+  );
+  const autoLookupSmallBatch = validIdCount > 0 && validIdCount <= 3;
+
   const visible = filtered.slice(0, visibleCount);
 
   async function handleDecode() {
@@ -194,9 +200,9 @@ export function DecoderPage() {
   return (
     <div className="mx-auto w-full max-w-7xl px-4 py-8 sm:px-6 lg:py-10">
       <PageHeader
-        badge="Core tool · works fully without AI"
+        badge="Instant decode + company lookup"
         title="CIN & LLPIN Decoder"
-        subtitle="Paste one identifier per line. CINOVA validates each segment, explains every error and shows what the identifier encodes — without guessing anything it cannot know."
+        subtitle="Paste one identifier per line. CINOVA validates every segment instantly, and looks up the registered company name from public sources (automatically for up to 3 identifiers, or on demand per card)."
         accent="yellow"
         icon={<Wand2 className="h-6 w-6 text-foreground" aria-hidden="true" />}
       />
@@ -516,7 +522,11 @@ export function DecoderPage() {
               </p>
               <div className="space-y-4">
                 {visible.map((result) => (
-                  <ResultCard key={`${result.row}-${result.normalized}`} result={result} />
+                  <ResultCard
+                    key={`${result.row}-${result.normalized}`}
+                    result={result}
+                    autoLookup={autoLookupSmallBatch}
+                  />
                 ))}
               </div>
               {visible.length < filtered.length && (

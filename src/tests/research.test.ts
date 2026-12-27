@@ -13,6 +13,7 @@ import {
 } from "../../server/research";
 import * as tavily from "../../server/tavily";
 import * as groq from "../../server/groq";
+import { companyHandler } from "../../server/handlers/company";
 
 vi.mock("../../server/tavily", async () => {
   const actual = await vi.importActual<typeof import("../../server/tavily")>("../../server/tavily");
@@ -28,6 +29,13 @@ vi.mock("../../server/groq", async () => {
   return {
     ...actual,
     callGroq: vi.fn(),
+    getAiConfig: vi.fn(() => ({
+      available: true,
+      reason: null,
+      apiKey: "test-key",
+      models: ["openai/gpt-oss-20b"],
+      defaultModel: "openai/gpt-oss-20b",
+    })),
   };
 });
 
@@ -66,6 +74,39 @@ describe("extractCompanyIdentityFromResults", () => {
     const identity = extractCompanyIdentityFromResults(results, "AAA-1234");
     expect(identity.name).toMatch(/Acme Consulting LLP/i);
     expect(identity.llpin).toBe("AAA-1234");
+  });
+
+  it("strips leading CIN, LLPIN, and registry prefixes from company names", () => {
+    const cases: WebSearchResult[][] = [
+      [
+        {
+          title: "CIN L85110KA1981PLC013115 - INFOSYS LIMITED",
+          url: "https://www.zaubacorp.com/company/INFOSYS-LIMITED/L85110KA1981PLC013115",
+          content: "Details for CIN L85110KA1981PLC013115.",
+          publishedDate: null,
+        },
+      ],
+      [
+        {
+          title: "L17110MH1973PLC019786 - RELIANCE INDUSTRIES LIMITED",
+          url: "https://www.tofler.in/reliance-industries-limited/company/L17110MH1973PLC019786",
+          content: "Registered in Maharashtra.",
+          publishedDate: null,
+        },
+      ],
+      [
+        {
+          title: "ZaubaCorp - Tata Consultancy Services Limited",
+          url: "https://www.zaubacorp.com/company/TCS/L22210MH1995PLC084781",
+          content: "TCS CIN L22210MH1995PLC084781.",
+          publishedDate: null,
+        },
+      ],
+    ];
+
+    expect(extractCompanyIdentityFromResults(cases[0], "L85110KA1981PLC013115").name).toBe("INFOSYS LIMITED");
+    expect(extractCompanyIdentityFromResults(cases[1], "L17110MH1973PLC019786").name).toBe("RELIANCE INDUSTRIES LIMITED");
+    expect(extractCompanyIdentityFromResults(cases[2], "L22210MH1995PLC084781").name).toBe("Tata Consultancy Services Limited");
   });
 });
 
@@ -310,5 +351,68 @@ describe("runWebResearch multi-stage orchestration", () => {
     expect(report.identity.incorporationDate).toBe("1981 (year from CIN)");
     expect(report.identity.industry).toContain("NIC 85110");
     expect(report.notices.some((n) => n.includes("Infosys Limited"))).toBe(true);
+  });
+});
+
+describe("companyHandler CIN identity lookup", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.mocked(groq.getAiConfig).mockReturnValue({
+      available: true,
+      reason: null,
+      apiKey: "test-key",
+      models: ["openai/gpt-oss-20b"],
+      defaultModel: "openai/gpt-oss-20b",
+    });
+  });
+
+  it("parses markdown-formatted Groq identity responses and falls back to Tavily when Groq fails", async () => {
+    vi.mocked(tavily.isWebSearchConfigured).mockReturnValue(true);
+    vi.mocked(tavily.searchWeb).mockResolvedValue([
+      {
+        title: "CIN L85110KA1981PLC013115 - INFOSYS LIMITED | ZaubaCorp",
+        url: "https://www.zaubacorp.com/company/INFOSYS-LIMITED/L85110KA1981PLC013115",
+        content: "Infosys Limited is a public company incorporated on 2 July 1981, Active.",
+        publishedDate: null,
+      },
+    ]);
+
+    // Case 1: Markdown bold labels from Groq
+    vi.mocked(groq.callGroq).mockResolvedValueOnce({
+      text: [
+        "- **Name:** Infosys Limited",
+        "- **ROC:** ROC Bangalore",
+        "- **Company status:** Active",
+      ].join("\n"),
+      sources: [],
+      searchQueries: [],
+      model: "openai/gpt-oss-20b",
+    });
+
+    const okRes = await companyHandler({
+      method: "POST",
+      headers: {},
+      body: { identifier: "L85110KA1981PLC013115" },
+      ip: "127.0.0.1",
+    });
+    expect(okRes.status).toBe(200);
+    const okBody = okRes.body as { identity: { name: string | null; roc: string | null; state: string | null } };
+    expect(okBody.identity.name).toBe("Infosys Limited");
+    expect(okBody.identity.roc).toBe("ROC Bangalore");
+    expect(okBody.identity.state).toBe("Karnataka");
+
+    // Case 2: Groq throws 429 — still returns Tavily-resolved company name!
+    vi.mocked(groq.callGroq).mockRejectedValueOnce(new groq.GroqError("rate_limited", "Busy", { status: 429 }));
+
+    const fallbackRes = await companyHandler({
+      method: "POST",
+      headers: {},
+      body: { identifier: "L85110KA1981PLC013115" },
+      ip: "127.0.0.2",
+    });
+    expect(fallbackRes.status).toBe(200);
+    const fallbackBody = fallbackRes.body as { identity: { name: string | null; listingStatus: string | null } };
+    expect(fallbackBody.identity.name).toBe("Infosys Limited");
+    expect(fallbackBody.identity.listingStatus).toBe("Listed");
   });
 });

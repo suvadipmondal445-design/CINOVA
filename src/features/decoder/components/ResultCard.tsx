@@ -1,21 +1,59 @@
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   AlertTriangle,
   Building2,
   CheckCircle2,
   Copy,
+  ExternalLink,
   Hash,
   Layers,
+  Loader2,
+  RotateCcw,
+  Search,
   Telescope,
   XCircle,
 } from "lucide-react";
 import { Button, ComicBadge, CopyButton } from "@devbrock/comic-ui";
 import type { CinSegmentBreakdown, DecodedIdentifier } from "../../../types/corporate";
+import type { CompanyResponse } from "../../../types/research";
+import { ApiClientError, resolveCompanyIdentity } from "../../../lib/research/api-client";
 import { resultToText } from "../../../lib/validation";
 
 interface ResultCardProps {
   result: DecodedIdentifier;
+  /** Automatically call /api/company on mount (used for small batches of 1–3 valid IDs). */
+  autoLookup?: boolean;
 }
+
+const MCA_MASTER_DATA_URL = "https://www.mca.gov.in/content/mca/global/en/mca/master-data.html";
+const identityLookupCache = new Map<string, CompanyResponse>();
+const inFlightLookups = new Map<string, Promise<CompanyResponse>>();
+
+function fetchCompanyIdentityCached(identifier: string, force = false): Promise<CompanyResponse> {
+  if (!force) {
+    const cached = identityLookupCache.get(identifier);
+    if (cached) return Promise.resolve(cached);
+    const pending = inFlightLookups.get(identifier);
+    if (pending) return pending;
+  }
+  const request = resolveCompanyIdentity({ identifier })
+    .then((data) => {
+      identityLookupCache.set(identifier, data);
+      return data;
+    })
+    .finally(() => {
+      inFlightLookups.delete(identifier);
+    });
+  inFlightLookups.set(identifier, request);
+  return request;
+}
+
+type LookupState =
+  | { status: "idle" }
+  | { status: "loading" }
+  | { status: "done"; data: CompanyResponse }
+  | { status: "error"; message: string };
 
 interface SegmentTile {
   label: string;
@@ -169,9 +207,60 @@ function LlpinBreakdownView({ result }: { result: DecodedIdentifier }) {
   );
 }
 
-export function ResultCard({ result }: ResultCardProps) {
+export function ResultCard({ result, autoLookup = false }: ResultCardProps) {
   const statusLabel = result.valid ? "VALID FORMAT" : "INVALID FORMAT";
   const typeLabel = result.type === "UNKNOWN" ? "UNRECOGNISED" : result.type;
+  const canLookup = result.valid && (result.type === "CIN" || result.type === "LLPIN");
+
+  const [lookup, setLookup] = useState<LookupState>(() => {
+    const cached = canLookup ? identityLookupCache.get(result.normalized) : undefined;
+    return cached ? { status: "done", data: cached } : { status: "idle" };
+  });
+  const abortRef = useRef(false);
+  const autoTriggeredRef = useRef(false);
+
+  const runLookup = useCallback(async (force = false) => {
+    if (!canLookup) return;
+    if (!force) {
+      const cached = identityLookupCache.get(result.normalized);
+      if (cached) {
+        setLookup({ status: "done", data: cached });
+        return;
+      }
+    }
+    setLookup({ status: "loading" });
+
+    try {
+      const data = await fetchCompanyIdentityCached(result.normalized, force);
+      if (abortRef.current) return;
+      setLookup({ status: "done", data });
+    } catch (caught) {
+      if (abortRef.current) return;
+      const message =
+        caught instanceof ApiClientError
+          ? caught.message
+          : "Could not look up the company name right now. Please try again.";
+      setLookup({ status: "error", message });
+    }
+  }, [canLookup, result.normalized]);
+
+  useEffect(() => {
+    abortRef.current = false;
+    return () => {
+      abortRef.current = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (autoLookup && canLookup && !autoTriggeredRef.current && !identityLookupCache.has(result.normalized)) {
+      autoTriggeredRef.current = true;
+      void runLookup(false);
+    }
+  }, [autoLookup, canLookup, result.normalized, runLookup]);
+
+  const resolvedIdentity = lookup.status === "done" ? lookup.data.identity : null;
+  const resolvedName = resolvedIdentity?.name ?? null;
+  const resolvedSources = lookup.status === "done" ? lookup.data.sources : [];
 
   return (
     <article
@@ -227,18 +316,178 @@ export function ResultCard({ result }: ResultCardProps) {
           >
             Copy result
           </CopyButton>
-          {result.valid && (result.type === "CIN" || result.type === "LLPIN") && (
-            <Button asChild variant="heroBlue" size="sm">
-              <Link to={`/intelligence?q=${encodeURIComponent(result.normalized)}`}>
-                <Telescope className="h-3.5 w-3.5" aria-hidden="true" />
-                Research company
-              </Link>
-            </Button>
+          {canLookup && (
+            <>
+              <Button
+                type="button"
+                variant="impact"
+                size="sm"
+                onClick={() => void runLookup(lookup.status === "done" || lookup.status === "error")}
+                disabled={lookup.status === "loading"}
+              >
+                {lookup.status === "loading" ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : lookup.status === "done" ? (
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : (
+                  <Search className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                {lookup.status === "loading"
+                  ? "Identifying…"
+                  : lookup.status === "done"
+                    ? "Refresh identity"
+                    : "Identify company"}
+              </Button>
+              <Button asChild variant="heroBlue" size="sm">
+                <Link to={`/intelligence?q=${encodeURIComponent(result.normalized)}`}>
+                  <Telescope className="h-3.5 w-3.5" aria-hidden="true" />
+                  Research company
+                </Link>
+              </Button>
+            </>
           )}
         </div>
       </header>
 
       <div className="space-y-4 p-4">
+        {canLookup && lookup.status === "loading" && (
+          <div
+            className="flex items-center gap-2.5 border-2 border-ink bg-hero-yellow/25 p-3 font-body text-sm"
+            role="status"
+            aria-live="polite"
+          >
+            <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
+            <span>Looking up the registered company name and details from public sources…</span>
+          </div>
+        )}
+
+        {canLookup && lookup.status === "done" && resolvedName && (
+          <div className="cinova-pop border-3 border-ink bg-hero-yellow/25 p-3.5 shadow-panel">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <Building2 className="h-5 w-5 shrink-0" aria-hidden="true" />
+                <div className="min-w-0">
+                  <p className="font-body text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">
+                    Identified {result.type === "LLPIN" ? "LLP" : "company"} (public sources)
+                  </p>
+                  <p className="break-words font-display text-2xl leading-tight tracking-wide">{resolvedName}</p>
+                </div>
+              </div>
+              {resolvedIdentity?.companyStatus && (
+                <ComicBadge variant="default" color={/active/i.test(resolvedIdentity.companyStatus) ? "gamma" : "accent"}>
+                  {resolvedIdentity.companyStatus}
+                </ComicBadge>
+              )}
+            </div>
+
+            {(resolvedIdentity?.incorporationDate || resolvedIdentity?.roc || resolvedIdentity?.industry || resolvedIdentity?.website) && (
+              <dl className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                {resolvedIdentity.incorporationDate && (
+                  <div className="border-2 border-ink bg-background px-2.5 py-1.5">
+                    <dt className="font-body text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">Incorporation</dt>
+                    <dd className="font-body text-xs font-semibold">{resolvedIdentity.incorporationDate}</dd>
+                  </div>
+                )}
+                {resolvedIdentity.roc && (
+                  <div className="border-2 border-ink bg-background px-2.5 py-1.5">
+                    <dt className="font-body text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">ROC</dt>
+                    <dd className="font-body text-xs font-semibold">{resolvedIdentity.roc}</dd>
+                  </div>
+                )}
+                {resolvedIdentity.industry && (
+                  <div className="border-2 border-ink bg-background px-2.5 py-1.5">
+                    <dt className="font-body text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">Industry</dt>
+                    <dd className="font-body text-xs font-semibold">{resolvedIdentity.industry}</dd>
+                  </div>
+                )}
+                {resolvedIdentity.website && (
+                  <div className="border-2 border-ink bg-background px-2.5 py-1.5">
+                    <dt className="font-body text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">Website</dt>
+                    <dd className="break-all font-body text-xs font-semibold">
+                      <a
+                        href={resolvedIdentity.website}
+                        target="_blank"
+                        rel="noreferrer noopener"
+                        className="inline-flex items-center gap-1 underline underline-offset-2"
+                      >
+                        {resolvedIdentity.website.replace(/^https?:\/\//i, "").replace(/\/$/, "")}
+                        <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
+                      </a>
+                    </dd>
+                  </div>
+                )}
+              </dl>
+            )}
+
+            <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 font-body text-[11px] text-muted-foreground">
+              <span>{lookup.data.notice ?? "Verify details on official MCA master data."}</span>
+              {resolvedSources.slice(0, 3).map((source, idx) =>
+                source.url ? (
+                  <a
+                    key={source.id}
+                    href={source.url}
+                    target="_blank"
+                    rel="noreferrer noopener"
+                    className="inline-flex items-center gap-0.5 font-semibold underline underline-offset-2 hover:text-foreground"
+                  >
+                    Source {idx + 1}
+                    <ExternalLink className="h-2.5 w-2.5" aria-hidden="true" />
+                  </a>
+                ) : null,
+              )}
+              <a
+                href={MCA_MASTER_DATA_URL}
+                target="_blank"
+                rel="noreferrer noopener"
+                className="inline-flex items-center gap-0.5 font-semibold underline underline-offset-2 hover:text-foreground"
+              >
+                MCA master data
+                <ExternalLink className="h-2.5 w-2.5" aria-hidden="true" />
+              </a>
+            </div>
+          </div>
+        )}
+
+        {canLookup && lookup.status === "done" && !resolvedName && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-2 border-dashed border-ink bg-background p-3 font-body text-xs">
+            <p className="text-muted-foreground">
+              {lookup.data.notice ?? "No matching company name was found in public sources."}{" "}
+              <a
+                href={MCA_MASTER_DATA_URL}
+                target="_blank"
+                rel="noreferrer noopener"
+                className="font-semibold underline underline-offset-2"
+              >
+                Check MCA master data
+              </a>
+              .
+            </p>
+            <Button type="button" variant="outline" size="sm" onClick={() => void runLookup(true)}>
+              <RotateCcw className="h-3 w-3" aria-hidden="true" /> Retry lookup
+            </Button>
+          </div>
+        )}
+
+        {canLookup && lookup.status === "error" && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-2 border-dashed border-destructive bg-destructive/10 p-3 font-body text-xs">
+            <p className="text-destructive">
+              <strong>Identity lookup unavailable:</strong> {lookup.message}{" "}
+              <a
+                href={MCA_MASTER_DATA_URL}
+                target="_blank"
+                rel="noreferrer noopener"
+                className="font-semibold underline underline-offset-2"
+              >
+                Check MCA master data
+              </a>
+              .
+            </p>
+            <Button type="button" variant="outline" size="sm" onClick={() => void runLookup(true)}>
+              <RotateCcw className="h-3 w-3" aria-hidden="true" /> Retry
+            </Button>
+          </div>
+        )}
+
         {result.cin && <CinSegments cin={result.cin} />}
 
         {result.llpin && <LlpinBreakdownView result={result} />}
