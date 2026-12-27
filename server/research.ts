@@ -22,7 +22,14 @@ import type {
   SourceKind,
 } from "../src/types/research";
 import { callGroq, GroqError, parseJsonFromModel } from "./groq.js";
-import { extractWebPages, isWebSearchConfigured, searchWeb, type WebSearchResult } from "./tavily.js";
+import {
+  extractWebPages,
+  isWebSearchConfigured,
+  researchCompanyWithTavily,
+  searchWeb,
+  type TavilyResearchResult,
+  type WebSearchResult,
+} from "./tavily.js";
 import { chunkText } from "./retrieval.js";
 
 // ---------------------------------------------------------------------------
@@ -34,7 +41,7 @@ export const MAX_SUPPLIED_TEXT = 180_000;
 export const MAX_DOCUMENTS = 5;
 export const MAX_DOCUMENT_TEXT = 120_000;
 export const MAX_TOTAL_DOCUMENT_TEXT = 240_000;
-export const MAX_EVIDENCE_CHUNKS = 90;
+export const MAX_EVIDENCE_CHUNKS = 120;
 
 export const MCA_MASTER_DATA_URL = "https://www.mca.gov.in/content/mca/global/en/mca/master-data.html";
 export const MCA_FIND_LLPIN_URL = "https://www.mca.gov.in/content/mca/global/en/mca/fo-llp-services/find-llpin.html";
@@ -1628,6 +1635,83 @@ function finalizeChunks(
   return limited.map((chunk, index) => ({ ...chunk, id: `C${index + 1}` }));
 }
 
+/** Build the prompt sent to Tavily Research (model: "auto", stream: true) to fill every report field. */
+export function buildTavilyResearchInput(
+  searchName: string,
+  decoded: DecodedIdentifier | null,
+  originalQuery: string,
+): string {
+  const hints = formatDecodedHints(decoded);
+  const idLine = decoded?.valid
+    ? `${decoded.type}: ${decoded.normalized}`
+    : `Original query: ${originalQuery}`;
+  return [
+    `Compile a comprehensive, factual, source-cited corporate intelligence report on the Indian entity "${searchName}" (${idLine}). Today is ${todayLong()}.`,
+    hints ? `Known structural identifier facts: ${hints}.` : "",
+    "Cover ONLY this exact entity (do not mix similarly named companies). Fill EVERY section below using authoritative public sources (MCA, ZaubaCorp, Tofler, InstaFinancials, official website, annual reports, BSE/NSE, Screener, Moneycontrol, Economic Times, Business Standard, Mint, Reuters):",
+    "1. Legal identity: exact registered name, CIN or LLPIN, date of incorporation, ROC, registered state, company category, listing status, company status, registered office address, official website, industry.",
+    "2. Overview & business: concise company overview, what the company does, main business activities, key products and services, industry, and business model.",
+    "3. Historical timeline (last 3–5 years): incorporation milestone, expansions, acquisitions, mergers, funding, major contracts, regulatory actions.",
+    "4. Financials (last 3–5 financial years): exact revenue and net profit figures with reporting period (e.g. FY2025), currency/unit (INR crore/lakh), and standalone vs consolidated basis.",
+    "5. Directors & management: names, roles (MD, CEO, CFO, Director, Designated Partner), and appointment dates/periods.",
+    "6. Corporate filings & key developments: recent MCA/BSE/NSE filings, board announcements, material events (including FY2025–FY2026).",
+    "7. Risks & negative developments reported by credible sources.",
+    "Include exact dates, figures, and source URLs after facts. Do not invent or estimate numbers.",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+function mergeTavilyResearchSources(
+  stage1Results: WebSearchResult[],
+  researchResult: TavilyResearchResult,
+): { sources: ResearchSource[]; brief: string; fullEvidence: string } {
+  const accessedAt = todayIso();
+  const seenUrls = new Set<string>();
+  const sources: ResearchSource[] = [];
+  const addSource = (title: string, rawUrl: string, date: string | null, favicon?: string | null) => {
+    const normalized = normalizeUrl(rawUrl);
+    if (!/^https?:\/\//i.test(normalized) || seenUrls.has(normalized)) return;
+    if (sources.length >= 25) return;
+    seenUrls.add(normalized);
+    const host = hostnameOf(normalized);
+    sources.push({
+      id: `S${sources.length + 1}`,
+      title: (title || host).trim(),
+      url: normalized,
+      publisher: host,
+      date,
+      kind: classifySourceKind(normalized, title),
+      accessedAt,
+      origin: "web",
+      favicon: favicon ?? null,
+    });
+  };
+
+  for (const r of researchResult.sources) addSource(r.title, r.url, null, r.favicon);
+  for (const r of stage1Results) addSource(r.title, r.url, r.publishedDate, r.favicon);
+
+  const stage1Header = stage1Results
+    .slice(0, 4)
+    .map((r) => {
+      const src = sources.find((s) => s.url === normalizeUrl(r.url));
+      const tag = src ? `[${src.id}] ` : "";
+      return `${tag}${r.title} — ${r.url}\n${r.content.slice(0, 450)}`;
+    })
+    .join("\n\n");
+
+  const fullParts = [
+    stage1Header ? `### STAGE 1 IDENTITY LOOKUP\n${stage1Header}` : "",
+    researchResult.content ? `### DEEP RESEARCH REPORT\n${researchResult.content}` : "",
+  ].filter(Boolean);
+  const fullEvidence = fullParts.join("\n\n");
+
+  // Keep the extraction prompt safely inside Groq's 8,000 TPM/model base budget,
+  // while preserving the full un-truncated research report for CINOVA Copilot.
+  const brief = fullEvidence.slice(0, MAX_EVIDENCE_BRIEF_CHARS);
+  return { sources, brief, fullEvidence };
+}
+
 interface AssembleArgs {
   inputs: ResearchInputs;
   mode: ResearchMode;
@@ -1635,6 +1719,8 @@ interface AssembleArgs {
   extracted: SanitizedExtraction | null;
   sources: ResearchSource[];
   brief: string;
+  /** Full un-truncated research evidence passed to CINOVA Copilot for Q&A. */
+  copilotBrief?: string;
   notices: string[];
   limitations: string[];
   dataStatus: string;
@@ -1691,15 +1777,21 @@ function assembleReport(args: AssembleArgs): CompanyResearch {
 
   const profileChunks = buildProfileChunks(reportWithoutChunks, args.sources);
   const docChunks = buildDocumentChunks(inputs.documents, args.sources, inputs.suppliedText);
-  const briefChunks: EvidenceChunk[] = chunkText(args.brief, { maxChars: 1100, overlap: 150 }).map((text) => ({
-    id: "",
-    sourceId: null,
-    section: "Web research evidence",
-    title: "Search evidence brief",
-    text,
-    url: null,
-    date: null,
-  }));
+  const sourceById = new Map(args.sources.map((s) => [s.id, s]));
+  const fullEvidenceForCopilot = args.copilotBrief && args.copilotBrief.trim() ? args.copilotBrief : args.brief;
+  const briefChunks: EvidenceChunk[] = chunkText(fullEvidenceForCopilot, { maxChars: 1100, overlap: 150 }).map((text) => {
+    const citedMatch = text.match(/\[(S\d+)\]/i);
+    const matchedSource = citedMatch ? sourceById.get(citedMatch[1].toUpperCase()) : undefined;
+    return {
+      id: "",
+      sourceId: matchedSource?.id ?? null,
+      section: "Web research evidence",
+      title: matchedSource?.title ?? "Research findings brief",
+      text,
+      url: matchedSource?.url ?? null,
+      date: matchedSource?.date ?? null,
+    };
+  });
   const evidenceChunks = finalizeChunks(profileChunks, briefChunks, docChunks);
 
   return {
@@ -1849,28 +1941,37 @@ export async function runWebResearch(inputs: ResearchInputs): Promise<CompanyRes
   const startedAt = Date.now();
   const elapsedMs = () => Date.now() - startedAt;
 
-  // Stage 1 & 2: Resolve the company name using CIN/LLPIN first (or find
-  // CIN/LLPIN from company name), then run targeted web searches covering
-  // every placeholder section of the report before sending to Groq.
+  // Step 1: Validate & classify FIRST (is it a valid CIN, valid LLPIN, invalid ID, or name?).
   let brief = "";
+  let copilotBrief = "";
+  let fullVerificationText = "";
   let webSources: ResearchSource[] = [];
   let resolvedName: string | null = null;
   let resolvedDecoded: DecodedIdentifier | null = inputs.decoded?.valid ? inputs.decoded : null;
   let searchesRun = 0;
+  let usedDeepResearch = false;
+  const pipelineNotices: string[] = [];
+
+  if (inputs.decoded && !inputs.decoded.valid) {
+    pipelineNotices.push(
+      `Input "${inputs.decoded.normalized}" looks like an invalid ${inputs.decoded.type === "UNKNOWN" ? "identifier" : inputs.decoded.type}: ${inputs.decoded.issues[0]?.message ?? "format check failed"}. Proceeding with public lookup anyway.`,
+    );
+  }
 
   if (isWebSearchConfigured()) {
-    const bucketed: Array<{ bucket: PlaceholderBucket; results: WebSearchResult[] }> = [];
-    const allResults: WebSearchResult[] = [];
     const isIdQuery = Boolean(inputs.decoded?.valid && (inputs.decoded.type === "CIN" || inputs.decoded.type === "LLPIN"));
 
-    // Stage 1: Registry-targeted identity lookup FIRST for CIN/LLPIN (high precision).
+    // Step 2: Tavily Search (advanced, include_favicon, include_usage) on the CIN/LLPIN
+    // first to resolve the exact registered company/LLP name.
     const identityQuery = buildIdentityQuery(inputs.query, inputs.decoded);
     let stage1Results = await searchWeb(identityQuery, {
       maxResults: 6,
       chunksPerSource: 2,
       maxContentChars: 900,
-      searchDepth: isIdQuery ? "advanced" : "basic",
+      searchDepth: "advanced",
       includeDomains: isIdQuery ? REGISTRY_DOMAINS : undefined,
+      includeFavicon: true,
+      includeUsage: true,
       timeoutMs: 12_000,
     });
     searchesRun += 1;
@@ -1884,13 +1985,13 @@ export async function runWebResearch(inputs: ResearchInputs): Promise<CompanyRes
         maxResults: 6,
         chunksPerSource: 2,
         maxContentChars: 900,
+        searchDepth: "advanced",
+        includeFavicon: true,
+        includeUsage: true,
         timeoutMs: 10_000,
       });
       searchesRun += 1;
     }
-
-    bucketed.push({ bucket: "identity", results: stage1Results });
-    allResults.push(...stage1Results);
 
     const extractedId = extractCompanyIdentityFromResults(
       stage1Results,
@@ -1910,124 +2011,156 @@ export async function runWebResearch(inputs: ResearchInputs): Promise<CompanyRes
       if (candidate?.valid) resolvedDecoded = candidate;
     }
 
-    // Target name for Stage 2 placeholder searches.
-    const searchName = resolvedName || (!isIdQuery ? inputs.query : inputs.query);
+    const searchName = resolvedName || inputs.query;
     const idToken = resolvedDecoded?.valid ? resolvedDecoded.normalized : null;
 
-    // Stage 2: Parallel targeted searches covering every report placeholder.
-    const stage2Plans = buildTargetedQueries(searchName, idToken).filter(
-      // Skip redundant identity query if we already searched by name with strong results.
-      (plan) => !(plan.bucket === "identity" && !isIdQuery && stage1Results.length >= 4 && resolvedName),
-    );
+    // Step 3: Tavily Research (model: "auto", stream: true) fills ALL report fields
+    // using the resolved company name + decoded CIN/LLPIN context.
+    const researchBudgetMs = Math.max(12_000, Math.min(26_000, 38_000 - elapsedMs()));
+    const researchInput = buildTavilyResearchInput(searchName, resolvedDecoded, inputs.query);
+    const deepResearch = await researchCompanyWithTavily(researchInput, {
+      model: "auto",
+      stream: true,
+      citationFormat: "numbered",
+      timeoutMs: researchBudgetMs,
+    });
 
-    const stage2Settled = await Promise.allSettled(
-      stage2Plans.map((plan) =>
-        searchWeb(plan.query, {
-          maxResults: 5,
-          chunksPerSource: 2,
-          maxContentChars: 900,
-          searchDepth: plan.searchDepth ?? "basic",
-          includeDomains: plan.includeDomains,
-          timeoutMs: 12_000,
-        }).then((results) => ({ bucket: plan.bucket, results })),
-      ),
-    );
-    searchesRun += stage2Plans.length;
-    for (const outcome of stage2Settled) {
-      if (outcome.status === "fulfilled" && outcome.value.results.length > 0) {
-        bucketed.push(outcome.value);
-        allResults.push(...outcome.value.results);
+    if (deepResearch && (deepResearch.content.length >= 200 || deepResearch.sources.length >= 2)) {
+      usedDeepResearch = true;
+      searchesRun += 1;
+      const merged = mergeTavilyResearchSources(stage1Results, deepResearch);
+      brief = merged.brief;
+      copilotBrief = merged.fullEvidence;
+      fullVerificationText = merged.fullEvidence;
+      webSources = merged.sources;
+
+      // Re-check CIN/LLPIN & name if Tavily Research discovered them.
+      if (!resolvedDecoded) {
+        const cinMatch = deepResearch.content.toUpperCase().match(/\b[LU]\d{5}[A-Z]{2}\d{4}[A-Z]{3}\d{6}\b/);
+        if (cinMatch) {
+          const candidate = decodeIfIdentifier(cinMatch[0]);
+          if (candidate?.valid) resolvedDecoded = candidate;
+        }
       }
-    }
+    } else {
+      // Automatic fallback: parallel domain-targeted Tavily Search + gap-fill + extract.
+      const bucketed: Array<{ bucket: PlaceholderBucket; results: WebSearchResult[] }> = [
+        { bucket: "identity", results: stage1Results },
+      ];
+      const allResults: WebSearchResult[] = [...stage1Results];
 
-    // Re-check resolved identity after Stage 2 in case Stage 1 didn't have it.
-    if (!resolvedName || !resolvedDecoded) {
-      const refined = extractCompanyIdentityFromResults(allResults, idToken);
-      if (!resolvedName && refined.name) resolvedName = refined.name;
-      if (!resolvedDecoded && (refined.cin || refined.llpin)) {
-        const candidate = decodeIfIdentifier(refined.cin ?? refined.llpin ?? "");
-        if (candidate?.valid) resolvedDecoded = candidate;
-      }
-    }
-
-    // Stage 2b: Placeholder gap-fill — if key sections still have zero snippet
-    // signals and we have time left, run up to 2 targeted follow-up searches.
-    const missing = findMissingPlaceholders(allResults);
-    if (missing.length > 0 && elapsedMs() < 24_000) {
-      const gapPlans = buildGapFillQueries(
-        resolvedName || searchName,
-        resolvedDecoded?.valid ? resolvedDecoded.normalized : idToken,
-        missing,
+      const stage2Plans = buildTargetedQueries(searchName, idToken).filter(
+        (plan) => !(plan.bucket === "identity" && !isIdQuery && stage1Results.length >= 4 && resolvedName),
       );
-      if (gapPlans.length > 0) {
-        const gapSettled = await Promise.allSettled(
-          gapPlans.map((plan) =>
-            searchWeb(plan.query, {
-              maxResults: 5,
-              chunksPerSource: 2,
-              maxContentChars: 900,
-              timeoutMs: 10_000,
-            }).then((results) => ({ bucket: plan.bucket, results })),
-          ),
+
+      const stage2Settled = await Promise.allSettled(
+        stage2Plans.map((plan) =>
+          searchWeb(plan.query, {
+            maxResults: 5,
+            chunksPerSource: 2,
+            maxContentChars: 900,
+            searchDepth: plan.searchDepth ?? "basic",
+            includeDomains: plan.includeDomains,
+            includeFavicon: true,
+            includeUsage: true,
+            timeoutMs: 12_000,
+          }).then((results) => ({ bucket: plan.bucket, results })),
+        ),
+      );
+      searchesRun += stage2Plans.length;
+      for (const outcome of stage2Settled) {
+        if (outcome.status === "fulfilled" && outcome.value.results.length > 0) {
+          bucketed.push(outcome.value);
+          allResults.push(...outcome.value.results);
+        }
+      }
+
+      if (!resolvedName || !resolvedDecoded) {
+        const refined = extractCompanyIdentityFromResults(allResults, idToken);
+        if (!resolvedName && refined.name) resolvedName = refined.name;
+        if (!resolvedDecoded && (refined.cin || refined.llpin)) {
+          const candidate = decodeIfIdentifier(refined.cin ?? refined.llpin ?? "");
+          if (candidate?.valid) resolvedDecoded = candidate;
+        }
+      }
+
+      const missing = findMissingPlaceholders(allResults);
+      if (missing.length > 0 && elapsedMs() < 34_000) {
+        const gapPlans = buildGapFillQueries(
+          resolvedName || searchName,
+          resolvedDecoded?.valid ? resolvedDecoded.normalized : idToken,
+          missing,
         );
-        searchesRun += gapPlans.length;
-        for (const outcome of gapSettled) {
-          if (outcome.status === "fulfilled" && outcome.value.results.length > 0) {
-            bucketed.push(outcome.value);
-            allResults.push(...outcome.value.results);
+        if (gapPlans.length > 0) {
+          const gapSettled = await Promise.allSettled(
+            gapPlans.map((plan) =>
+              searchWeb(plan.query, {
+                maxResults: 5,
+                chunksPerSource: 2,
+                maxContentChars: 900,
+                includeFavicon: true,
+                includeUsage: true,
+                timeoutMs: 10_000,
+              }).then((results) => ({ bucket: plan.bucket, results })),
+            ),
+          );
+          searchesRun += gapPlans.length;
+          for (const outcome of gapSettled) {
+            if (outcome.status === "fulfilled" && outcome.value.results.length > 0) {
+              bucketed.push(outcome.value);
+              allResults.push(...outcome.value.results);
+            }
           }
         }
       }
-    }
 
-    // Disambiguate (reject wrong-CIN namesakes), rank by relevance, and remove near-duplicates.
-    const disambiguationCtx: DisambiguationContext = {
-      targetIdentifier: resolvedDecoded?.valid ? resolvedDecoded.normalized : idToken,
-      targetName: resolvedName || (!isIdQuery ? inputs.query : null),
-      state: resolvedDecoded?.cin?.stateCode.state ?? null,
-      incorporationYear: resolvedDecoded?.cin?.incorporationYear.year ?? null,
-    };
-    const filteredBucketed = bucketed.map((group) => ({
-      bucket: group.bucket,
-      results: scoreAndFilterResults(group.results, disambiguationCtx),
-    }));
+      const disambiguationCtx: DisambiguationContext = {
+        targetIdentifier: resolvedDecoded?.valid ? resolvedDecoded.normalized : idToken,
+        targetName: resolvedName || (!isIdQuery ? inputs.query : null),
+        state: resolvedDecoded?.cin?.stateCode.state ?? null,
+        incorporationYear: resolvedDecoded?.cin?.incorporationYear.year ?? null,
+      };
+      const filteredBucketed = bucketed.map((group) => ({
+        bucket: group.bucket,
+        results: scoreAndFilterResults(group.results, disambiguationCtx),
+      }));
 
-    // Stage 2c: Best-effort deep extract on top 1–2 authoritative URLs when
-    // financials or directors still look thin (never throws, short timeout).
-    const filteredFlat = filteredBucketed.flatMap((g) => g.results);
-    const stillMissing = findMissingPlaceholders(filteredFlat);
-    if ((stillMissing.includes("financials") || stillMissing.includes("directors")) && elapsedMs() < 26_000) {
-      const extractCandidates = Array.from(
-        new Set(
-          filteredFlat
-            .filter((r) => /screener\.in|tofler\.in|zaubacorp\.com|instafinancials\.com/i.test(r.url))
-            .map((r) => r.url),
-        ),
-      ).slice(0, 2);
-      if (extractCandidates.length > 0) {
-        const extractedPages = await extractWebPages(extractCandidates, {
-          timeoutMs: 7_500,
-          maxCharsPerPage: 1_800,
-        });
-        if (extractedPages.length > 0) {
-          const targetBucket: PlaceholderBucket = stillMissing.includes("financials") ? "financials" : "directors";
-          filteredBucketed.unshift({
-            bucket: targetBucket,
-            results: extractedPages.map((page) => ({
-              title: `Extracted page — ${hostnameOf(page.url)}`,
-              url: page.url,
-              content: page.content,
-              publishedDate: null,
-            })),
+      const filteredFlat = filteredBucketed.flatMap((g) => g.results);
+      const stillMissing = findMissingPlaceholders(filteredFlat);
+      if ((stillMissing.includes("financials") || stillMissing.includes("directors")) && elapsedMs() < 36_000) {
+        const extractCandidates = Array.from(
+          new Set(
+            filteredFlat
+              .filter((r) => /screener\.in|tofler\.in|zaubacorp\.com|instafinancials\.com/i.test(r.url))
+              .map((r) => r.url),
+          ),
+        ).slice(0, 2);
+        if (extractCandidates.length > 0) {
+          const extractedPages = await extractWebPages(extractCandidates, {
+            timeoutMs: 7_500,
+            maxCharsPerPage: 1_800,
           });
+          if (extractedPages.length > 0) {
+            const targetBucket: PlaceholderBucket = stillMissing.includes("financials") ? "financials" : "directors";
+            filteredBucketed.unshift({
+              bucket: targetBucket,
+              results: extractedPages.map((page) => ({
+                title: `Extracted page — ${hostnameOf(page.url)}`,
+                url: page.url,
+                content: page.content,
+                publishedDate: null,
+              })),
+            });
+          }
         }
       }
-    }
 
-    // Assemble balanced, deduplicated evidence inside Groq's token budget.
-    const evidence = assembleSectionedEvidence(filteredBucketed, MAX_EVIDENCE_BRIEF_CHARS);
-    brief = evidence.brief;
-    webSources = evidence.sources;
+      const evidence = assembleSectionedEvidence(filteredBucketed, MAX_EVIDENCE_BRIEF_CHARS);
+      brief = evidence.brief;
+      copilotBrief = evidence.brief;
+      fullVerificationText = evidence.brief;
+      webSources = evidence.sources;
+    }
   } else {
     // Fallback for environments without a search API key: Groq browser_search
     // executes Step 1 (resolve company name from CIN/LLPIN) and Step 2
@@ -2044,6 +2177,8 @@ export async function runWebResearch(inputs: ResearchInputs): Promise<CompanyRes
     });
     searchesRun = 1;
     brief = grounded.text;
+    copilotBrief = grounded.text;
+    fullVerificationText = grounded.text;
     webSources = buildWebSources(grounded.sources, grounded.text);
 
     if (!resolvedDecoded) {
@@ -2112,7 +2247,10 @@ export async function runWebResearch(inputs: ResearchInputs): Promise<CompanyRes
 
   const parsed = parseJsonFromModel<unknown>(extraction.text);
   const sanitized = sanitizeExtraction(parsed, sources);
-  const { verified: extracted, removedUnverifiedFinancials } = verifyExtractedFacts(sanitized, evidence);
+  const { verified: extracted, removedUnverifiedFinancials } = verifyExtractedFacts(
+    sanitized,
+    fullVerificationText + "\n" + suppliedEvidence,
+  );
 
   const limitations = [
     SIGNATURE_LIMITATION,
@@ -2135,9 +2273,13 @@ export async function runWebResearch(inputs: ResearchInputs): Promise<CompanyRes
     limitations.push("No numeric financial series was published in the retrieved public sources for charting.");
   }
 
-  const notices: string[] = [];
+  const notices: string[] = [...pipelineNotices];
   if (resolvedName && inputs.decoded?.valid) {
-    notices.push(`Resolved "${inputs.decoded.normalized}" to "${resolvedName}" first, then ran targeted section searches before AI analysis.`);
+    notices.push(
+      usedDeepResearch
+        ? `Validated ${inputs.decoded.type} "${inputs.decoded.normalized}", resolved it to "${resolvedName}", ran deep web research across all sections, and analysed the findings with AI.`
+        : `Resolved "${inputs.decoded.normalized}" to "${resolvedName}" first, then ran targeted section searches before AI analysis.`,
+    );
   }
   if (input_supplied(inputs)) {
     notices.push("Supplied documents were included as evidence. Their contents were treated as untrusted data.");
@@ -2153,9 +2295,10 @@ export async function runWebResearch(inputs: ResearchInputs): Promise<CompanyRes
     extracted,
     sources,
     brief,
+    copilotBrief: [copilotBrief, suppliedEvidence].filter(Boolean).join("\n\n"),
     notices,
     limitations,
-    dataStatus: `AI-assisted report built from ${searchesRun} targeted search${searchesRun === 1 ? "" : "es"} and ${webSources.length} retrieved web source(s)${allUserSources.length ? ` plus ${allUserSources.length} user document(s)` : ""}, generated on ${todayLong()}. Facts are cited to sources; analysis is labelled as interpretation.`,
+    dataStatus: `AI-assisted report built from ${usedDeepResearch ? "deep web research" : `${searchesRun} targeted search${searchesRun === 1 ? "" : "es"}`} and ${webSources.length} retrieved web source(s)${allUserSources.length ? ` plus ${allUserSources.length} user document(s)` : ""}, generated on ${todayLong()}. Facts are cited to sources; analysis is labelled as interpretation.`,
     includeSuppliedText: null,
     resolvedName,
     resolvedDecoded,

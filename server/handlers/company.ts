@@ -175,6 +175,8 @@ export const companyHandler: ApiHandler = async (req) => {
         maxContentChars: 900,
         searchDepth: isIdQuery ? "advanced" : "basic",
         includeDomains: isIdQuery ? REGISTRY_DOMAINS : undefined,
+        includeFavicon: true,
+        includeUsage: true,
         timeoutMs: 14_000,
       });
       // Fallback to unquoted open-web search if registry search returned zero matches.
@@ -186,6 +188,9 @@ export const companyHandler: ApiHandler = async (req) => {
           maxResults: 6,
           chunksPerSource: 2,
           maxContentChars: 900,
+          searchDepth: "advanced",
+          includeFavicon: true,
+          includeUsage: true,
           timeoutMs: 12_000,
         });
       }

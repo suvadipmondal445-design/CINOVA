@@ -21,6 +21,7 @@ export interface ResearchSource {
   kind: SourceKind;
   accessedAt: string;
   origin: "web" | "user";
+  favicon?: string | null;
 }
 
 export interface EvidenceChunk {

@@ -9,6 +9,7 @@ import { GroqError } from "./groq.js";
 
 const SEARCH_URL = "https://api.tavily.com/search";
 const EXTRACT_URL = "https://api.tavily.com/extract";
+const RESEARCH_URL = "https://api.tavily.com/research";
 const DEFAULT_TIMEOUT_MS = 20_000;
 
 export interface WebSearchResult {
@@ -16,6 +17,19 @@ export interface WebSearchResult {
   url: string;
   content: string;
   publishedDate: string | null;
+  favicon?: string | null;
+}
+
+export interface TavilyResearchSource {
+  title: string;
+  url: string;
+  favicon?: string | null;
+}
+
+export interface TavilyResearchResult {
+  content: string;
+  sources: TavilyResearchSource[];
+  model: string;
 }
 
 interface TavilyResponse {
@@ -25,7 +39,11 @@ interface TavilyResponse {
     content?: string;
     published_date?: string;
     raw_content?: string | null;
+    favicon?: string | null;
   }>;
+  usage?: {
+    credits_used?: number;
+  };
 }
 
 interface TavilyExtractResponse {
@@ -47,6 +65,8 @@ export interface SearchWebOptions {
   maxContentChars?: number;
   includeDomains?: string[];
   excludeDomains?: string[];
+  includeFavicon?: boolean;
+  includeUsage?: boolean;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -117,6 +137,8 @@ export async function searchWeb(
     chunks_per_source: chunksPerSource,
     include_answer: false,
     include_raw_content: false,
+    include_favicon: options.includeFavicon ?? true,
+    include_usage: options.includeUsage ?? true,
   };
   if (options.includeDomains && options.includeDomains.length > 0) {
     requestBody.include_domains = options.includeDomains;
@@ -173,10 +195,177 @@ export async function searchWeb(
       url,
       content: content.slice(0, maxContentChars),
       publishedDate: (item.published_date ?? "").trim() || null,
+      favicon: (item.favicon ?? "").trim() || null,
     });
     if (results.length >= maxResults) break;
   }
   return results;
+}
+
+export interface TavilyResearchOptions {
+  model?: "auto" | "mini" | "pro";
+  stream?: boolean;
+  citationFormat?: "numbered" | "mla" | "apa" | "chicago";
+  timeoutMs?: number;
+}
+
+interface TavilyResearchChunk {
+  content?: string;
+  sources?: Array<{ title?: string; url?: string; favicon?: string | null }>;
+  choices?: Array<{
+    delta?: {
+      content?: string;
+      sources?: Array<{ title?: string; url?: string; favicon?: string | null }>;
+    };
+  }>;
+}
+
+/**
+ * Parse a single JSON event payload from Tavily's /research SSE stream.
+ * Supports both OpenAI-compatible choices[].delta and top-level fields.
+ */
+export function parseTavilyResearchEvent(rawJson: string): {
+  contentDelta: string;
+  sources: TavilyResearchSource[];
+} {
+  try {
+    const parsed = JSON.parse(rawJson) as TavilyResearchChunk;
+    let contentDelta = "";
+    const rawSources: Array<{ title?: string; url?: string; favicon?: string | null }> = [];
+
+    if (typeof parsed.content === "string") contentDelta += parsed.content;
+    if (Array.isArray(parsed.sources)) rawSources.push(...parsed.sources);
+
+    for (const choice of parsed.choices ?? []) {
+      const delta = choice?.delta;
+      if (!delta) continue;
+      if (typeof delta.content === "string") contentDelta += delta.content;
+      if (Array.isArray(delta.sources)) rawSources.push(...delta.sources);
+    }
+
+    const sources: TavilyResearchSource[] = [];
+    for (const item of rawSources) {
+      const url = (item?.url ?? "").trim();
+      if (!/^https?:\/\//i.test(url)) continue;
+      sources.push({
+        title: (item?.title ?? "").trim() || url,
+        url,
+        favicon: (item?.favicon ?? "").trim() || null,
+      });
+    }
+    return { contentDelta, sources };
+  } catch {
+    return { contentDelta: "", sources: [] };
+  }
+}
+
+/**
+ * Run Tavily Research (POST https://api.tavily.com/research) with model "auto"
+ * and SSE streaming enabled. Returns null if the endpoint fails, times out
+ * before producing useful output, or isn't enabled on the account so callers
+ * can cleanly fall back to parallel Tavily Search.
+ */
+export async function researchCompanyWithTavily(
+  input: string,
+  options: TavilyResearchOptions = {},
+): Promise<TavilyResearchResult | null> {
+  const apiKey = (process.env.TAVILY_API_KEY ?? "").trim();
+  if (!apiKey || !input.trim()) return null;
+
+  const model = options.model ?? "auto";
+  const stream = options.stream ?? true;
+  const citationFormat = options.citationFormat ?? "numbered";
+  const timeoutMs = options.timeoutMs ?? 28_000;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  let content = "";
+  const seenUrls = new Set<string>();
+  const sources: TavilyResearchSource[] = [];
+  const addSources = (items: TavilyResearchSource[]) => {
+    for (const item of items) {
+      const url = item.url.trim();
+      if (!/^https?:\/\//i.test(url) || seenUrls.has(url)) continue;
+      seenUrls.add(url);
+      sources.push(item);
+    }
+  };
+
+  try {
+    const response = await fetch(RESEARCH_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        input: input.trim(),
+        model,
+        stream,
+        citation_format: citationFormat,
+      }),
+      signal: controller.signal,
+    });
+
+    if (!response.ok) {
+      console.error(`[tavily-research] HTTP ${response.status}`);
+      return null;
+    }
+
+    const contentType = (response.headers.get("content-type") ?? "").toLowerCase();
+    if (!stream || !contentType.includes("text/event-stream") || !response.body) {
+      const rawText = await response.text();
+      const parsed = parseTavilyResearchEvent(rawText);
+      content = parsed.contentDelta.trim();
+      addSources(parsed.sources);
+      return content.length >= 80 || sources.length > 0 ? { content, sources, model } : null;
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder("utf-8");
+    let buffer = "";
+
+    const processLine = (line: string) => {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith("data:")) return;
+      const payload = trimmed.slice(5).trim();
+      if (!payload || payload === "[DONE]") return;
+      const event = parseTavilyResearchEvent(payload);
+      if (event.contentDelta) content += event.contentDelta;
+      if (event.sources.length > 0) addSources(event.sources);
+    };
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() ?? "";
+      for (const line of lines) processLine(line);
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) {
+      for (const line of buffer.split(/\r?\n/)) processLine(line);
+    }
+
+    const finalContent = content.trim();
+    return finalContent.length >= 80 || sources.length > 0
+      ? { content: finalContent, sources, model }
+      : null;
+  } catch (error) {
+    // If streaming timed out after already collecting useful content, keep it!
+    const partial = content.trim();
+    if (partial.length >= 250) {
+      return { content: partial, sources, model };
+    }
+    if (error instanceof Error && error.name !== "AbortError") {
+      console.error("[tavily-research] Error:", error.message);
+    }
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**

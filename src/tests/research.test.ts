@@ -26,6 +26,7 @@ vi.mock("../../server/tavily", async () => {
     isWebSearchConfigured: vi.fn(),
     searchWeb: vi.fn(),
     extractWebPages: vi.fn(async () => []),
+    researchCompanyWithTavily: vi.fn(async () => null),
   };
 });
 
@@ -508,5 +509,108 @@ describe("accuracy & reliability upgrades", () => {
     expect(cache.size).toBe(10);
     expect(cache.get("k0", 2_100)).toBeUndefined();
     expect(cache.get("k11", 2_100)).toBe("v11");
+  });
+
+  it("parses Tavily Research SSE delta events and feeds full findings to Groq & Copilot", async () => {
+    const parsedDelta = tavily.parseTavilyResearchEvent(
+      JSON.stringify({
+        choices: [
+          {
+            delta: {
+              content: "Infosys reported FY2025 revenue of INR 1,62,990 crore.",
+              sources: [
+                { title: "Infosys AR FY2025", url: "https://www.infosys.com/ar2025", favicon: "https://www.infosys.com/favicon.ico" },
+              ],
+            },
+          },
+        ],
+      }),
+    );
+    expect(parsedDelta.contentDelta).toContain("1,62,990");
+    expect(parsedDelta.sources[0].favicon).toBe("https://www.infosys.com/favicon.ico");
+
+    vi.resetAllMocks();
+    vi.mocked(tavily.isWebSearchConfigured).mockReturnValue(true);
+    vi.mocked(tavily.searchWeb).mockResolvedValue([
+      {
+        title: "INFOSYS LIMITED - ZaubaCorp",
+        url: "https://www.zaubacorp.com/company/INFOSYS-LIMITED/L85110KA1981PLC013115",
+        content: "Infosys Limited (CIN L85110KA1981PLC013115) incorporated on 2 July 1981, Active.",
+        publishedDate: null,
+        favicon: "https://www.zaubacorp.com/favicon.ico",
+      },
+    ]);
+    const extraTailFact = "COPILOT_EXTRA_FACT: Expanded Bengaluru AI campus in Q4 FY2026.";
+    vi.mocked(tavily.researchCompanyWithTavily).mockResolvedValue({
+      content: `${"Detailed verified company report section. ".repeat(320)}\n[S1] ${extraTailFact}`,
+      sources: [
+        { title: "Infosys AR FY2025", url: "https://www.infosys.com/ar2025", favicon: "https://www.infosys.com/favicon.ico" },
+      ],
+      model: "auto",
+    });
+    vi.mocked(groq.callGroq).mockResolvedValue({
+      text: JSON.stringify({
+        identity: {
+          name: "Infosys Limited",
+          cin: "L85110KA1981PLC013115",
+          llpin: "",
+          incorporationDate: "2 July 1981",
+          listingStatus: "Listed",
+          state: "Karnataka",
+          category: "Public Limited Company",
+          roc: "ROC Bangalore",
+          companyStatus: "Active",
+          registeredAddress: "Electronics City, Bengaluru",
+          website: "https://www.infosys.com",
+          industry: "IT Services",
+        },
+        overview: "Global IT services leader.",
+        whatItDoes: "Consulting, digital engineering and cloud services.",
+        businessActivities: ["IT services"],
+        productsAndServices: ["Infosys Topaz"],
+        industry: "IT Services",
+        businessModel: "Enterprise services",
+        history: [],
+        financials: { summary: "", dataNote: "", years: [], series: [] },
+        directors: [],
+        filings: [],
+        developments: [],
+        risks: [],
+        observations: ["Active listed IT services company."],
+      }),
+      sources: [],
+      searchQueries: [],
+      model: "qwen/qwen3.8-27b",
+    });
+
+    const report = await runWebResearch({
+      query: "L85110KA1981PLC013115",
+      decoded: decodeIfIdentifier("L85110KA1981PLC013115"),
+      suppliedText: "",
+      documents: [],
+      aiAvailable: true,
+      aiModel: "qwen/qwen3.8-27b",
+    });
+
+    // Step 2: Tavily Search used advanced + includeFavicon + includeUsage.
+    expect(tavily.searchWeb).toHaveBeenCalledWith(
+      expect.stringContaining("L85110KA1981PLC013115"),
+      expect.objectContaining({
+        searchDepth: "advanced",
+        includeFavicon: true,
+        includeUsage: true,
+      }),
+    );
+    // Step 3: Tavily Research used model "auto" and stream: true with resolved name!
+    expect(tavily.researchCompanyWithTavily).toHaveBeenCalledWith(
+      expect.stringContaining("Infosys Limited"),
+      expect.objectContaining({ model: "auto", stream: true }),
+    );
+    // Step 4: Full research findings (beyond Groq's 10,800-char cap) reached Copilot chunks with source link!
+    const extraChunk = report.evidenceChunks.find((c) => c.text.includes("COPILOT_EXTRA_FACT"));
+    expect(extraChunk).toBeDefined();
+    expect(extraChunk?.sourceId).toBe("S1");
+    expect(extraChunk?.url).toBe("https://www.infosys.com/ar2025");
+    expect(report.sources[0].favicon).toBe("https://www.infosys.com/favicon.ico");
   });
 });
