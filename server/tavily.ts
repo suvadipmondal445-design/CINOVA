@@ -31,18 +31,31 @@ export function isWebSearchConfigured(): boolean {
   return (process.env.TAVILY_API_KEY ?? "").trim().length > 0;
 }
 
+export interface SearchWebOptions {
+  maxResults?: number;
+  timeoutMs?: number;
+  searchDepth?: "basic" | "advanced";
+  chunksPerSource?: number;
+  maxContentChars?: number;
+}
+
 /**
  * Search the public web and return short, relevant page snippets.
- * Snippets are small on purpose: the report model should not read full pages.
+ * Snippets are bounded on purpose so the report model stays within token limits.
  */
 export async function searchWeb(
   query: string,
-  options: { maxResults?: number; timeoutMs?: number } = {},
+  options: SearchWebOptions = {},
 ): Promise<WebSearchResult[]> {
   const apiKey = (process.env.TAVILY_API_KEY ?? "").trim();
   if (!apiKey) {
     throw new GroqError("missing_key", "Web search is not configured on the server.", { status: 503 });
   }
+
+  const maxResults = Math.min(Math.max(Math.round(options.maxResults ?? 6), 1), 10);
+  const chunksPerSource = Math.min(Math.max(Math.round(options.chunksPerSource ?? 1), 1), 3);
+  const maxContentChars = Math.min(Math.max(Math.round(options.maxContentChars ?? 800), 200), 2000);
+  const searchDepth = options.searchDepth === "advanced" ? "advanced" : "basic";
 
   const controller = new AbortController();
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -59,9 +72,9 @@ export async function searchWeb(
       body: JSON.stringify({
         query,
         topic: "general",
-        search_depth: "basic",
-        max_results: Math.min(Math.max(options.maxResults ?? 6, 1), 10),
-        chunks_per_source: 1,
+        search_depth: searchDepth,
+        max_results: maxResults,
+        chunks_per_source: chunksPerSource,
         include_answer: false,
         include_raw_content: false,
       }),
@@ -112,10 +125,10 @@ export async function searchWeb(
     results.push({
       title: (item.title ?? "").trim(),
       url,
-      content: content.slice(0, 800),
+      content: content.slice(0, maxContentChars),
       publishedDate: (item.published_date ?? "").trim() || null,
     });
-    if (results.length >= 6) break;
+    if (results.length >= maxResults) break;
   }
   return results;
 }

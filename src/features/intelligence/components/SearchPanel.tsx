@@ -57,10 +57,10 @@ function stageMessage(mode: "web" | "supplied", seconds: number): string {
     if (seconds < 12) return "Extracting identity, business and financial facts…";
     return "Attaching sources and building the report…";
   }
-  if (seconds < 4) return "Searching public sources…";
-  if (seconds < 10) return "Reading MCA references, annual reports, exchange filings and news…";
-  if (seconds < 18) return "Collecting evidence for the last 3–5 financial years…";
-  return "Extracting findings and attaching sources…";
+  if (seconds < 4) return "Resolving company name from CIN / LLPIN…";
+  if (seconds < 10) return "Searching identity, business, financials, directors & filings…";
+  if (seconds < 18) return "Checking missing sections with targeted follow-up searches…";
+  return "Analysing all findings with AI and building the report…";
 }
 
 function errorTitle(error: ApiClientError): string {

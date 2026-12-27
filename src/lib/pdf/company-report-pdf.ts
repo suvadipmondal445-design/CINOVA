@@ -4,8 +4,8 @@ import { formatDateTime, sanitizeFilename } from "../validation";
 import { modeLabel, reportDisplayName } from "../research/company";
 import { PdfBuilder, PDF_COLORS, formatIndianNumber } from "./pdf-kit";
 
-export const NOT_AVAILABLE = "Not available";
-export const NOT_IN_SOURCES = "Information not available from the retrieved sources.";
+export const NOT_AVAILABLE = "Not publicly disclosed";
+export const NOT_IN_SOURCES = "Not publicly disclosed in retrieved web sources. Check MCA master data or supply company documents.";
 
 const SOURCE_KIND_LABELS: Record<string, string> = {
   mca: "MCA / official registry",

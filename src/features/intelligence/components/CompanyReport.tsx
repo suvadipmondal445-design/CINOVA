@@ -53,8 +53,67 @@ interface CompanyReportProps {
   copilotSlot?: ReactNode;
 }
 
-const NOT_AVAILABLE = "Not available";
-const NOT_IN_SOURCES = "Information not available from the retrieved sources.";
+const NOT_AVAILABLE = "Not publicly disclosed";
+const NOT_IN_SOURCES = "Not publicly disclosed in retrieved web sources. Add an annual report or MCA extract above to analyse it.";
+
+function isLlpReport(report: CompanyResearch): boolean {
+  return Boolean(report.identity.llpin && !report.identity.cin) || report.decode?.type === "LLPIN";
+}
+
+function isUnlistedReport(report: CompanyResearch): boolean {
+  return /unlisted/i.test(report.identity.listingStatus ?? "") || isLlpReport(report);
+}
+
+function identityFallback(label: string, report: CompanyResearch): string {
+  const llp = isLlpReport(report);
+  const company = Boolean(report.identity.cin) && !report.identity.llpin;
+  switch (label) {
+    case "CIN":
+      return llp ? "Not applicable (LLP)" : "Check MCA master data";
+    case "LLPIN":
+      return company ? "Not applicable (Company)" : "Check MCA Find LLPIN";
+    case "Listing status":
+      return llp ? "Not listed (LLP)" : "Check exchange / MCA";
+    case "ROC":
+    case "Incorporation date":
+    case "Company status":
+    case "Registered address":
+    case "Company category":
+    case "Registered state":
+      return "Check MCA master data";
+    case "Website":
+      return "No official site found";
+    default:
+      return "Not publicly disclosed";
+  }
+}
+
+function sectionGapNote(section: "overview" | "whatItDoes" | "activities" | "products" | "history" | "financials" | "directors" | "filings" | "developments" | "risks" | "observations", report: CompanyResearch): string {
+  const privateNote = isUnlistedReport(report)
+    ? " Unlisted/private entities and LLPs rarely publish full details on the open web."
+    : "";
+  switch (section) {
+    case "financials":
+      return `No reported revenue or profit figures were published in the retrieved web sources.${privateNote} Check MCA filings or paste an annual report extract to analyse figures with AI.`;
+    case "directors":
+      return `No director or designated-partner names were returned in public search snippets.${privateNote} Verify current signatories directly on MCA master data.`;
+    case "filings":
+      return `No public BSE/NSE/MCA filing records appeared in the retrieved sources.${privateNote} Official e-filings are hosted on the MCA portal.`;
+    case "developments":
+      return `No recent news, expansions, or public announcements were found for this entity.${privateNote}`;
+    case "history":
+      return `No multi-year historical milestones were published in the retrieved web sources.${privateNote}`;
+    case "risks":
+      return "No publicly reported regulatory actions, penalties, or risk disclosures were found in retrieved sources.";
+    case "observations":
+      return "Insufficient narrative evidence from public sources to generate grounded analytical observations.";
+    case "activities":
+    case "products":
+      return `Specific product/activity listings were not published in the retrieved web sources.${privateNote}`;
+    default:
+      return `No verified public description was returned after identity and section searches.${privateNote} Check MCA master data or upload company documents above.`;
+  }
+}
 
 const SOURCE_KIND_LABELS: Record<string, string> = {
   mca: "MCA / registry",
@@ -193,7 +252,17 @@ function buildFinancialRows(report: CompanyResearch): FinancialRow[] {
   return [];
 }
 
-function IdentityField({ label, value, href }: { label: string; value: string | null; href?: string | null }) {
+function IdentityField({
+  label,
+  value,
+  href,
+  fallback,
+}: {
+  label: string;
+  value: string | null;
+  href?: string | null;
+  fallback?: string;
+}) {
   return (
     <div className="border-2 border-ink bg-background px-3 py-2">
       <dt className="font-body text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">{label}</dt>
@@ -212,7 +281,7 @@ function IdentityField({ label, value, href }: { label: string; value: string | 
             value
           )
         ) : (
-          <span className="font-normal italic text-muted-foreground">{NOT_AVAILABLE}</span>
+          <span className="font-normal italic text-muted-foreground">{fallback ?? NOT_AVAILABLE}</span>
         )}
       </dd>
     </div>
@@ -342,18 +411,18 @@ export function CompanyReport({ report, onNewSearch, copilotSlot }: CompanyRepor
 
           {/* Identity grid */}
           <dl className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-            <IdentityField label="CIN" value={identity.cin} />
-            <IdentityField label="LLPIN" value={identity.llpin} />
-            <IdentityField label="Incorporation date" value={identity.incorporationDate} />
-            <IdentityField label="ROC" value={identity.roc} />
-            <IdentityField label="Registered state" value={identity.state} />
-            <IdentityField label="Company category" value={identity.category} />
-            <IdentityField label="Listing status" value={identity.listingStatus} />
-            <IdentityField label="Company status" value={identity.companyStatus} />
-            <IdentityField label="Industry" value={identity.industry} />
-            <IdentityField label="Website" value={identity.website} href={identity.website} />
+            <IdentityField label="CIN" value={identity.cin} fallback={identityFallback("CIN", report)} />
+            <IdentityField label="LLPIN" value={identity.llpin} fallback={identityFallback("LLPIN", report)} />
+            <IdentityField label="Incorporation date" value={identity.incorporationDate} fallback={identityFallback("Incorporation date", report)} />
+            <IdentityField label="ROC" value={identity.roc} fallback={identityFallback("ROC", report)} />
+            <IdentityField label="Registered state" value={identity.state} fallback={identityFallback("Registered state", report)} />
+            <IdentityField label="Company category" value={identity.category} fallback={identityFallback("Company category", report)} />
+            <IdentityField label="Listing status" value={identity.listingStatus} fallback={identityFallback("Listing status", report)} />
+            <IdentityField label="Company status" value={identity.companyStatus} fallback={identityFallback("Company status", report)} />
+            <IdentityField label="Industry" value={identity.industry} fallback={identityFallback("Industry", report)} />
+            <IdentityField label="Website" value={identity.website} href={identity.website} fallback={identityFallback("Website", report)} />
             <div className="sm:col-span-2">
-              <IdentityField label="Registered address" value={identity.registeredAddress} />
+              <IdentityField label="Registered address" value={identity.registeredAddress} fallback={identityFallback("Registered address", report)} />
             </div>
           </dl>
 
@@ -454,14 +523,14 @@ export function CompanyReport({ report, onNewSearch, copilotSlot }: CompanyRepor
                   </p>
                 </div>
               ) : (
-                <Unavailable />
+                <Unavailable>{sectionGapNote("overview", report)}</Unavailable>
               )}
               <h4 className="mt-4 font-display text-xl uppercase tracking-wide">What the company does</h4>
               {report.whatItDoes ? (
                 <p className="mt-1 whitespace-pre-wrap font-body text-sm leading-relaxed">{report.whatItDoes}</p>
               ) : (
                 <div className="mt-1">
-                  <Unavailable />
+                  <Unavailable>{sectionGapNote("whatItDoes", report)}</Unavailable>
                 </div>
               )}
             </ReportSection>
@@ -482,7 +551,7 @@ export function CompanyReport({ report, onNewSearch, copilotSlot }: CompanyRepor
                     </ul>
                   ) : (
                     <div className="mt-2">
-                      <Unavailable />
+                      <Unavailable>{sectionGapNote("activities", report)}</Unavailable>
                     </div>
                   )}
                 </div>
@@ -499,7 +568,7 @@ export function CompanyReport({ report, onNewSearch, copilotSlot }: CompanyRepor
                     </ul>
                   ) : (
                     <div className="mt-2">
-                      <Unavailable />
+                      <Unavailable>{sectionGapNote("products", report)}</Unavailable>
                     </div>
                   )}
                 </div>
@@ -521,7 +590,7 @@ export function CompanyReport({ report, onNewSearch, copilotSlot }: CompanyRepor
             {/* HISTORY */}
             <ReportSection number="3" title="Historical timeline" subtitle="Previous 3–5 years where available">
               {report.history.length === 0 ? (
-                <Unavailable />
+                <Unavailable>{sectionGapNote("history", report)}</Unavailable>
               ) : (
                 <ol className="relative ml-2 space-y-4 border-l-3 border-ink pl-5">
                   {report.history.map((event, index) => (
@@ -583,10 +652,7 @@ export function CompanyReport({ report, onNewSearch, copilotSlot }: CompanyRepor
                   </table>
                 </div>
               ) : (
-                <Unavailable>
-                  No financial information available from the retrieved sources. No estimates, projections or
-                  illustrative numbers are shown.
-                </Unavailable>
+                <Unavailable>{sectionGapNote("financials", report)}</Unavailable>
               )}
 
               {report.financials.dataNote && (
@@ -612,7 +678,7 @@ export function CompanyReport({ report, onNewSearch, copilotSlot }: CompanyRepor
             {/* DIRECTORS */}
             <ReportSection number="5" title="Directors & management">
               {report.directors.length === 0 ? (
-                <Unavailable />
+                <Unavailable>{sectionGapNote("directors", report)}</Unavailable>
               ) : (
                 <div className="overflow-x-auto border-2 border-ink">
                   <table className="w-full min-w-[560px] border-collapse text-left">
@@ -651,7 +717,7 @@ export function CompanyReport({ report, onNewSearch, copilotSlot }: CompanyRepor
                   </h4>
                   {report.filings.length === 0 ? (
                     <div className="mt-2">
-                      <Unavailable />
+                      <Unavailable>{sectionGapNote("filings", report)}</Unavailable>
                     </div>
                   ) : (
                     <ul className="mt-2 space-y-2">
@@ -676,7 +742,7 @@ export function CompanyReport({ report, onNewSearch, copilotSlot }: CompanyRepor
                   </h4>
                   {report.developments.length === 0 ? (
                     <div className="mt-2">
-                      <Unavailable />
+                      <Unavailable>{sectionGapNote("developments", report)}</Unavailable>
                     </div>
                   ) : (
                     <ul className="mt-2 space-y-2">
@@ -703,7 +769,7 @@ export function CompanyReport({ report, onNewSearch, copilotSlot }: CompanyRepor
               <h4 className="font-display text-xl uppercase tracking-wide">Research observations (AI interpretation)</h4>
               {report.observations.length === 0 ? (
                 <div className="mt-2">
-                  <Unavailable />
+                  <Unavailable>{sectionGapNote("observations", report)}</Unavailable>
                 </div>
               ) : (
                 <ul className="mt-2 space-y-1.5">
@@ -719,7 +785,7 @@ export function CompanyReport({ report, onNewSearch, copilotSlot }: CompanyRepor
               <h4 className="mt-4 font-display text-xl uppercase tracking-wide">Risks</h4>
               {report.risks.length === 0 ? (
                 <div className="mt-2">
-                  <Unavailable />
+                  <Unavailable>{sectionGapNote("risks", report)}</Unavailable>
                 </div>
               ) : (
                 <ul className="mt-2 space-y-2.5">

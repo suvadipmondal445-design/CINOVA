@@ -12,8 +12,10 @@ import {
   DATA_GOV_MASTER_URL,
   MCA_FIND_LLPIN_URL,
   MCA_MASTER_DATA_URL,
+  buildIdentityQuery,
   buildWebSources,
   decodeIfIdentifier,
+  extractCompanyIdentityFromResults,
   identityFromDecode,
 } from "../research.js";
 import { callGroq, GroqError, getAiConfig } from "../groq.js";
@@ -143,11 +145,21 @@ export const companyHandler: ApiHandler = async (req) => {
     let searchEvidence = "";
     let searchSources: Array<{ uri: string; title: string }> = [];
 
+    let searchNameHint: string | null = null;
+    let discoveredCin: string | null = null;
+    let discoveredLlpin: string | null = null;
+
     if (useSearchApi) {
-      const results = await searchWeb(`${subject} India company official website CIN MCA registered office`, {
+      const results = await searchWeb(buildIdentityQuery(subject, decoded), {
         maxResults: 6,
+        chunksPerSource: 2,
+        maxContentChars: 900,
         timeoutMs: 18_000,
       });
+      const extracted = extractCompanyIdentityFromResults(results, decoded?.valid ? decoded.normalized : null);
+      searchNameHint = extracted.name;
+      discoveredCin = extracted.cin;
+      discoveredLlpin = extracted.llpin;
       searchEvidence = results
         .map((item, index) => `[${index + 1}] ${item.title} — ${item.url}\n${item.content}`)
         .join("\n\n")
@@ -172,17 +184,38 @@ export const companyHandler: ApiHandler = async (req) => {
       ? buildWebSources(searchSources, searchEvidence)
       : buildWebSources(result.sources, result.text);
 
+    const discoveredDecoded = !decoded?.valid
+      ? decodeIfIdentifier(parsed.cin ?? parsed.llpin ?? discoveredCin ?? discoveredLlpin ?? "")
+      : null;
+    const effectiveDecoded = decoded?.valid ? decoded : (discoveredDecoded?.valid ? discoveredDecoded : decoded);
+    const discoveredIdentity = discoveredDecoded?.valid ? identityFromDecode(discoveredDecoded) : null;
+
+    const fallbackIncorporationDate =
+      effectiveDecoded?.type === "CIN" && effectiveDecoded.cin?.incorporationYear.year
+        ? `${effectiveDecoded.cin.incorporationYear.year} (year from CIN)`
+        : null;
+    const fallbackIndustry =
+      effectiveDecoded?.type === "CIN" && effectiveDecoded.cin
+        ? effectiveDecoded.cin.industryCode.label
+          ? `${effectiveDecoded.cin.industryCode.label} (NIC ${effectiveDecoded.cin.industryCode.code})`
+          : effectiveDecoded.cin.industryCode.divisionLabel
+            ? `${effectiveDecoded.cin.industryCode.divisionLabel} (NIC ${effectiveDecoded.cin.industryCode.code})`
+            : null
+        : null;
+
     const identity: CompanyIdentity = {
       ...baseIdentity,
       ...parsed,
       // Structural facts from a format-valid identifier take precedence.
-      cin: baseIdentity.cin ?? parsed.cin ?? null,
-      llpin: baseIdentity.llpin ?? parsed.llpin ?? null,
-      state: baseIdentity.state ?? parsed.state ?? null,
-      listingStatus: baseIdentity.listingStatus ?? parsed.listingStatus ?? null,
-      category: baseIdentity.category ?? parsed.category ?? null,
+      cin: baseIdentity.cin ?? discoveredIdentity?.cin ?? parsed.cin ?? discoveredCin ?? null,
+      llpin: baseIdentity.llpin ?? discoveredIdentity?.llpin ?? parsed.llpin ?? discoveredLlpin ?? null,
+      state: baseIdentity.state ?? discoveredIdentity?.state ?? parsed.state ?? null,
+      listingStatus: baseIdentity.listingStatus ?? discoveredIdentity?.listingStatus ?? parsed.listingStatus ?? null,
+      category: baseIdentity.category ?? discoveredIdentity?.category ?? parsed.category ?? null,
+      incorporationDate: parsed.incorporationDate ?? fallbackIncorporationDate,
+      industry: parsed.industry ?? fallbackIndustry,
       website: safeWebsite(parsed.website),
-      name: parsed.name ?? null,
+      name: parsed.name ?? searchNameHint ?? null,
     };
 
     const found = Boolean(identity.name || sources.length > 0);
