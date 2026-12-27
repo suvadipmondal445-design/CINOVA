@@ -308,7 +308,8 @@ async function callModelOnce(model: string, apiKey: string, options: GroqCallOpt
     if (response.status >= 500) {
       throw new GroqError("upstream_error", "The AI service is temporarily unavailable. Please try again.", { status: 502 });
     }
-    throw new GroqError("upstream_error", "The AI service returned an error. Please try again.", { status: 502 });
+    const detail = apiMessage ? `: ${apiMessage.slice(0, 300)}` : "";
+    throw new GroqError("upstream_error", `The AI service returned an error${detail}. Please try again.`, { status: 502 });
   }
 
   if (!payload) {
