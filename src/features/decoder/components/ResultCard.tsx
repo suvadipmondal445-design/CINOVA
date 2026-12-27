@@ -29,6 +29,7 @@ import { fetchCompanyLookupCached, getCachedCompanyLookup } from "../lookup-cach
 const STATUS_BADGE_STYLE: Record<VerificationStatus, { label: string; className: string }> = {
   VERIFIED: { label: "VERIFIED", className: "bg-gamma-green text-white border-ink" },
   CORROBORATED: { label: "CORROBORATED", className: "bg-hero-blue text-white border-ink" },
+  SECONDARY_SOURCE: { label: "SECONDARY SOURCE", className: "bg-card text-foreground border-ink" },
   INVALID_FORMAT: { label: "INVALID FORMAT", className: "bg-hero-red text-white border-ink" },
   NOT_FOUND: { label: "NOT FOUND", className: "bg-destructive/90 text-white border-ink" },
   INACTIVE: { label: "INACTIVE", className: "bg-muted text-foreground border-ink" },
@@ -343,6 +344,11 @@ export function ResultCard({ result, autoLookup = false, initialLookup }: Result
           <p className="cinova-mono mt-2 break-all text-base font-extrabold sm:text-lg">
             {result.normalized || "(empty)"}
           </p>
+          {((verification.verificationStatus === "VERIFIED" || verification.verificationStatus === "INACTIVE") && verification.registeredName) || resolvedName ? (
+            <p className="mt-1 break-words font-display text-2xl leading-tight tracking-wide text-foreground">
+              {((verification.verificationStatus === "VERIFIED" || verification.verificationStatus === "INACTIVE") && verification.registeredName) || resolvedName}
+            </p>
+          ) : null}
           <p className="mt-1 font-body text-xs text-muted-foreground">{result.summary}</p>
         </div>
 
@@ -399,7 +405,16 @@ export function ResultCard({ result, autoLookup = false, initialLookup }: Result
       </header>
 
       <div className="space-y-4 p-4">
-        {/* DETERMINISTIC REGISTRY VERIFICATION PANEL (SINGLE SOURCE OF TRUTH) */}
+        {/* LOCAL REGISTRY STATUS (KEPT SEPARATE FROM LIVE WEB VERIFICATION) */}
+        {!registryMeta && result.valid ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-2 border-dashed border-ink/50 bg-background px-3 py-2 font-body text-xs text-muted-foreground">
+            <span className="flex items-center gap-1.5">
+              <Database className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <strong>Local registry dataset:</strong> Not loaded.
+            </span>
+            <span className="text-[11px]">Live web verification runs independently below.</span>
+          </div>
+        ) : (
         <div className="border-2 border-ink bg-background p-3">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-dashed border-ink/40 pb-2">
             <span className="flex items-center gap-1.5 font-body text-[11px] font-extrabold uppercase tracking-wider">
@@ -421,19 +436,19 @@ export function ResultCard({ result, autoLookup = false, initialLookup }: Result
               <dd className="font-body text-xs font-semibold">{verification.structurallyValid ? "Valid format" : "Invalid format"}</dd>
             </div>
             <div className="border border-ink/30 bg-card px-2.5 py-1.5">
-              <dt className="font-body text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Registered name (verified only)</dt>
+              <dt className="font-body text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Registered name (local registry)</dt>
               <dd className="font-body text-xs font-bold">
                 {(verification.verificationStatus === "VERIFIED" || verification.verificationStatus === "INACTIVE") && verification.registeredName ? (
                   verification.registeredName
                 ) : (
-                  <span className="font-normal italic text-muted-foreground">null — not verified</span>
+                  <span className="font-normal italic text-muted-foreground">Not found in local registry</span>
                 )}
               </dd>
             </div>
             <div className="border border-ink/30 bg-card px-2.5 py-1.5">
               <dt className="font-body text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Legal status</dt>
               <dd className="font-body text-xs font-semibold">
-                {verification.legalStatus ?? <span className="font-normal italic text-muted-foreground">null</span>}
+                {verification.legalStatus ?? <span className="font-normal italic text-muted-foreground">Not found in retrieved evidence</span>}
               </dd>
             </div>
           </dl>
@@ -469,6 +484,7 @@ export function ResultCard({ result, autoLookup = false, initialLookup }: Result
             </div>
           )}
         </div>
+        )}
 
         {canLookup && lookup.status === "loading" && (
           <div
@@ -511,11 +527,11 @@ export function ResultCard({ result, autoLookup = false, initialLookup }: Result
               </div>
               <div className="border-2 border-ink bg-background px-2.5 py-1.5">
                 <dt className="font-body text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">Incorporation date</dt>
-                <dd className="font-body text-xs font-semibold">{liveVerification.incorporationDate ?? <span className="italic text-muted-foreground">Not stated in evidence</span>}</dd>
+                <dd className="font-body text-xs font-semibold">{liveVerification.incorporationDate ?? <span className="italic text-muted-foreground">Not found in retrieved evidence</span>}</dd>
               </div>
               <div className="border-2 border-ink bg-background px-2.5 py-1.5">
                 <dt className="font-body text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">Legal status</dt>
-                <dd className="font-body text-xs font-semibold">{liveVerification.legalStatus ?? <span className="italic text-muted-foreground">Not stated in evidence</span>}</dd>
+                <dd className="font-body text-xs font-semibold">{liveVerification.legalStatus ?? <span className="italic text-muted-foreground">Not found in retrieved evidence</span>}</dd>
               </div>
               {liveVerification.registeredLocation && (
                 <div className="border-2 border-ink bg-background px-2.5 py-1.5 sm:col-span-2 lg:col-span-4">

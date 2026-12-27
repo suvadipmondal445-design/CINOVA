@@ -3,7 +3,9 @@ import {
   buildLiveVerificationQueries,
   classifyLiveEvidence,
   classifySourceAuthority,
+  cleanEntityName,
   extractEvidenceForIdentifier,
+  normalizeNameKey,
   runLiveWebVerification,
 } from "../lib/verification/live-web";
 
@@ -170,7 +172,7 @@ describe("Tavily-first live web verification", () => {
       ],
     });
     expect(mirrorRes.independentSourceCount).toBe(1);
-    expect(mirrorRes.verificationStatus).toBe("UNVERIFIED");
+    expect(mirrorRes.verificationStatus).toBe("SECONDARY_SOURCE");
 
     // 4. Conflicting entity names -> CONFLICT (entityName null!)
     const conflictRes = classifyLiveEvidence({
@@ -377,5 +379,152 @@ describe("Tavily-first live web verification", () => {
     expect(res.analysis?.companyDetails.designatedPartners).toEqual([]);
     expect(res.analysis?.fieldEvidence).toHaveLength(1);
     expect(res.analysis?.fieldEvidence[0].sourceUrl).toContain("zaubacorp.com");
+  });
+
+  it("REGRESSION TEST 1 & 2: L85110KA1981PLC013115 eliminates false conflicts from appended CIN, titles, and addresses", () => {
+    // Appended CIN & title noise stripped cleanly.
+    expect(
+      cleanEntityName(
+        "INFOSYS LIMITED - L85110KA1981PLC013115 — Company Overview Update with MCA Login",
+        "L85110KA1981PLC013115",
+      ),
+    ).toBe("INFOSYS LIMITED");
+    expect(cleanEntityName("INFOSYS LIMITED L85110KA1981PLC013115", "L85110KA1981PLC013115")).toBe("INFOSYS LIMITED");
+    // Addresses rejected as company names!
+    expect(cleanEntityName("44, Infosys Avenue, Electronics City, Hosur Road, Bengaluru 560100", "L85110KA1981PLC013115")).toBeNull();
+    // Same name normalized regardless of appended CIN, punctuation, or case!
+    expect(normalizeNameKey("INFOSYS LIMITED", "L85110KA1981PLC013115")).toBe(
+      normalizeNameKey("Infosys Ltd. L85110KA1981PLC013115", "L85110KA1981PLC013115"),
+    );
+
+    const extracted = extractEvidenceForIdentifier(
+      [
+        {
+          title: "INFOSYS LIMITED - L85110KA1981PLC013115 — Company Overview Update with MCA Login",
+          url: "https://www.zaubacorp.com/company/INFOSYS-LIMITED/L85110KA1981PLC013115",
+          content:
+            "Company name: INFOSYS LIMITED. Incorporation date: 02 Jul 1981. Current status: Active. Classification: Public Limited Indian Non-Government Company. Registered Office: Electronics City, Hosur Road, Bengaluru, Karnataka.",
+          publishedDate: "2026-10-01",
+        },
+        {
+          title: "Infosys Limited L85110KA1981PLC013115 | Tofler",
+          url: "https://www.tofler.in/infosys-limited/company/L85110KA1981PLC013115",
+          content: "Infosys Limited (CIN L85110KA1981PLC013115) is Active and incorporated on 02 Jul 1981 in Karnataka.",
+          publishedDate: "2026-09-15",
+        },
+      ],
+      "L85110KA1981PLC013115",
+      "L85110KA1981PLC013115",
+      "CIN",
+    );
+
+    const classified = classifyLiveEvidence({
+      input: "L85110KA1981PLC013115",
+      displayId: "L85110KA1981PLC013115",
+      normalizedId: "L85110KA1981PLC013115",
+      identifierType: "CIN",
+      structurallyValid: true,
+      queriesRun: buildLiveVerificationQueries("L85110KA1981PLC013115", "CIN"),
+      evidence: extracted,
+      hadSearchFailure: false,
+      mode: "live-web",
+    });
+
+    expect(classified.verificationStatus).toBe("CORROBORATED");
+    expect(classified.verificationStatus).not.toBe("CONFLICT");
+    expect(classified.verificationStatus).not.toBe("VERIFIED"); // secondary sources are NOT labelled official!
+    expect(classified.entityName?.toUpperCase()).toBe("INFOSYS LIMITED");
+    expect(classified.incorporationDate).toBe("02 Jul 1981");
+    expect(classified.legalStatus).toBe("Active");
+  });
+
+  it("REGRESSION TEST 4: address disagreement is flagged as discrepancy, NOT a company-name conflict", () => {
+    const classified = classifyLiveEvidence({
+      input: "L85110KA1981PLC013115",
+      displayId: "L85110KA1981PLC013115",
+      normalizedId: "L85110KA1981PLC013115",
+      identifierType: "CIN",
+      structurallyValid: true,
+      queriesRun: buildLiveVerificationQueries("L85110KA1981PLC013115", "CIN"),
+      hadSearchFailure: false,
+      mode: "live-web",
+      evidence: [
+        {
+          sourceName: "zaubacorp.com",
+          sourceUrl: "https://www.zaubacorp.com/1",
+          authority: "secondary-registry",
+          exactIdentifier: "L85110KA1981PLC013115",
+          entityName: "INFOSYS LIMITED",
+          entityType: "Company",
+          incorporationDate: "02 Jul 1981",
+          registeredLocation: "Electronics City, Bengaluru, Karnataka",
+          legalStatus: "Active",
+          exactMatchingText: "ZaubaCorp record for INFOSYS LIMITED CIN L85110KA1981PLC013115 Electronics City Bengaluru.",
+          sourceDate: null,
+        },
+        {
+          sourceName: "tofler.in",
+          sourceUrl: "https://www.tofler.in/1",
+          authority: "secondary-registry",
+          exactIdentifier: "L85110KA1981PLC013115",
+          entityName: "Infosys Limited",
+          entityType: "Company",
+          incorporationDate: "02 Jul 1981",
+          registeredLocation: "Plot 44, Hosur Road, Bangalore, Karnataka",
+          legalStatus: "Active",
+          exactMatchingText: "Tofler record for Infosys Limited CIN L85110KA1981PLC013115 Hosur Road Bangalore.",
+          sourceDate: null,
+        },
+      ],
+    });
+
+    expect(classified.verificationStatus).toBe("CORROBORATED");
+    expect(classified.entityName?.toUpperCase()).toBe("INFOSYS LIMITED");
+    expect(classified.discrepancyNote).toMatch(/address discrepancy/i);
+  });
+
+  it("REGRESSION TEST 5 & 6: unverified identifier without name and invalid format", () => {
+    const noName = classifyLiveEvidence({
+      input: "U62011KA2024PTC999999",
+      displayId: "U62011KA2024PTC999999",
+      normalizedId: "U62011KA2024PTC999999",
+      identifierType: "CIN",
+      structurallyValid: true,
+      queriesRun: buildLiveVerificationQueries("U62011KA2024PTC999999", "CIN"),
+      hadSearchFailure: false,
+      mode: "live-web",
+      evidence: [
+        {
+          sourceName: "example.com",
+          sourceUrl: "https://example.com/list",
+          authority: "other",
+          exactIdentifier: "U62011KA2024PTC999999",
+          entityName: null,
+          entityType: "Company",
+          incorporationDate: null,
+          registeredLocation: null,
+          legalStatus: null,
+          exactMatchingText: "List entry mentions U62011KA2024PTC999999 without a company name.",
+          sourceDate: null,
+        },
+      ],
+    });
+    expect(noName.verificationStatus).toBe("UNVERIFIED");
+    expect(noName.entityName).toBeNull();
+    expect(noName.message).toMatch(/could not be verified/i);
+
+    const invalid = classifyLiveEvidence({
+      input: "BAD-FORMAT",
+      displayId: "BAD-FORMAT",
+      normalizedId: "BADFORMAT",
+      identifierType: "UNKNOWN",
+      structurallyValid: false,
+      queriesRun: [],
+      hadSearchFailure: false,
+      mode: "live-web",
+      evidence: [],
+    });
+    expect(invalid.verificationStatus).toBe("INVALID_FORMAT");
+    expect(invalid.entityName).toBeNull();
   });
 });

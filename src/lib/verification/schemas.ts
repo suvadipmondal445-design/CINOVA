@@ -11,6 +11,7 @@ import { z } from "zod";
 export const VERIFICATION_STATUSES = [
   "VERIFIED",
   "CORROBORATED",
+  "SECONDARY_SOURCE",
   "NOT_FOUND",
   "INVALID_FORMAT",
   "INACTIVE",
