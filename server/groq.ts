@@ -86,6 +86,12 @@ export interface GroqCallOptions {
   useWebSearch?: boolean;
   /** Strict JSON Schema for structured output (all fields required, additionalProperties: false). */
   responseSchema?: Record<string, unknown>;
+  /**
+   * Use this model for the call instead of the default. Ignored when GROQ_MODEL
+   * is set. Useful to move structured extraction to a second model: Groq rate
+   * limits are per model, so the two research steps do not share one budget.
+   */
+  model?: string;
   schemaName?: string;
   temperature?: number;
   maxOutputTokens?: number;
@@ -329,14 +335,17 @@ export async function callGroq(options: GroqCallOptions, signal?: AbortSignal): 
       : new GroqError("missing_key", config.reason ?? "GROQ_API_KEY is not configured on the server.", { status: 503 });
   }
 
+  const envModel = (process.env.GROQ_MODEL ?? "").trim();
+  const models = envModel ? config.models : options.model ? [options.model] : config.models;
+
   let lastError: unknown;
-  for (let i = 0; i < config.models.length; i += 1) {
-    const model = config.models[i];
+  for (let i = 0; i < models.length; i += 1) {
+    const model = models[i];
     try {
       return await callModelOnce(model, config.apiKey, options, signal);
     } catch (error) {
       lastError = error;
-      const isLast = i === config.models.length - 1;
+      const isLast = i === models.length - 1;
       if (error instanceof GroqError && error.code === "model_not_found" && !isLast) continue;
       throw error;
     }
