@@ -130,12 +130,60 @@ export type SupplementarySource = z.infer<typeof SupplementarySourceSchema>;
 export const EvidenceAuthoritySchema = z.enum(["authoritative", "secondary-registry", "other"]);
 export type EvidenceAuthority = z.infer<typeof EvidenceAuthoritySchema>;
 
+export const ConfidenceLabelSchema = z.enum(["VERY HIGH", "HIGH", "MODERATE", "LOW", "INSUFFICIENT"]);
+export type ConfidenceLabel = z.infer<typeof ConfidenceLabelSchema>;
+
+export const CandidateRankingEntrySchema = z.object({
+  name: z.string(),
+  normalizedName: z.string(),
+  rawResultCount: z.number().int().min(0),
+  independentSourceCount: z.number().int().min(0),
+  weightedEvidenceScore: z.number().min(0),
+  confidenceShare: z.number().min(0).max(100),
+  authoritativeSourceCount: z.number().int().min(0),
+  freshestDate: z.string().nullable(),
+  supportingSources: z.array(
+    z.object({
+      title: z.string(),
+      url: z.string(),
+      sourceName: z.string(),
+      authority: EvidenceAuthoritySchema,
+      weight: z.number().min(0),
+    }),
+  ),
+});
+export type CandidateRankingEntry = z.infer<typeof CandidateRankingEntrySchema>;
+
+export const OtherNameVariantSchema = z.object({
+  name: z.string(),
+  kind: z.enum(["formatting-variant", "competing-candidate"]),
+  independentSourceCount: z.number().int().min(0),
+  explanation: z.string(),
+});
+export type OtherNameVariant = z.infer<typeof OtherNameVariantSchema>;
+
+export const NameRankingSchema = z.object({
+  primaryRegisteredName: z.string().nullable(),
+  selectionMethod: z.literal("TAVILY_FREQUENCY_AND_WEIGHTED_EVIDENCE"),
+  confidenceScore: z.number().min(0).max(100),
+  confidenceLabel: ConfidenceLabelSchema,
+  rawMatchingResultCount: z.number().int().min(0),
+  independentSupportingSourceCount: z.number().int().min(0),
+  candidateRanking: z.array(CandidateRankingEntrySchema),
+  otherNamesFound: z.array(OtherNameVariantSchema),
+  genuineConflict: z.boolean(),
+  conflictExplanation: z.string().nullable(),
+  selectionExplanation: z.string(),
+});
+export type NameRanking = z.infer<typeof NameRankingSchema>;
+
 export const LiveEvidenceItemSchema = z.object({
   sourceName: z.string().trim().min(1).max(200),
   sourceUrl: z.string().url().max(1000),
   authority: EvidenceAuthoritySchema,
   exactIdentifier: z.string().min(7).max(24),
   entityName: z.string().trim().min(1).max(300).nullable(),
+  rawNameVariant: z.string().trim().max(300).nullable().optional(),
   entityType: z.string().trim().max(80).nullable(),
   incorporationDate: z.string().trim().max(80).nullable(),
   registeredLocation: z.string().trim().max(240).nullable(),
@@ -229,6 +277,7 @@ export const LiveVerificationResultSchema = z.object({
   independentSourceCount: z.number().int().min(0),
   authoritativeSourceCount: z.number().int().min(0),
   evidence: z.array(LiveEvidenceItemSchema),
+  nameRanking: NameRankingSchema.optional(),
   analysis: GroqCompanyAnalysisSchema.nullable().optional(),
   checkedAt: z.string(),
   mode: z.enum(["live-web", "api-route"]),

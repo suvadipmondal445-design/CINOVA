@@ -9,7 +9,9 @@ import {
   isPlausibleLegalEntityName,
   normalizeGluedLabels,
   normalizeNameKey,
+  rankEntityNameCandidates,
   runLiveWebVerification,
+  sourceWeightForUrl,
 } from "../lib/verification/live-web";
 import { fetchCompanyLookupCached, getCachedCompanyLookup } from "../features/decoder/lookup-cache";
 
@@ -515,7 +517,7 @@ describe("Tavily-first live web verification", () => {
     });
     expect(noName.verificationStatus).toBe("UNVERIFIED");
     expect(noName.entityName).toBeNull();
-    expect(noName.message).toMatch(/could not be verified/i);
+    expect(noName.message).toMatch(/not established by available research/i);
 
     const invalid = classifyLiveEvidence({
       input: "BAD-FORMAT",
@@ -746,5 +748,88 @@ describe("Tavily-first live web verification", () => {
     expect(extracted).toHaveLength(1);
     expect(extracted[0].sourceUrl).toContain("111111");
     expect(extracted[0].legalStatus).toBe("Active");
+  });
+
+  it("ranks candidates by independent source frequency and reliability weights without stopping at CONFLICT", () => {
+    expect(sourceWeightForUrl("https://www.mca.gov.in/mcafoportal/x", "authoritative")).toBe(5);
+    expect(sourceWeightForUrl("https://www.zaubacorp.com/x", "secondary-registry")).toBe(3);
+    expect(sourceWeightForUrl("https://www.tracxn.com/x", "secondary-registry")).toBe(2);
+    expect(sourceWeightForUrl("https://random-blog.example/x", "other")).toBe(1);
+
+    const makeItem = (
+      sourceUrl: string,
+      sourceName: string,
+      authority: "authoritative" | "secondary-registry" | "other",
+      entityName: string,
+      exactMatchingText: string,
+      sourceDate: string | null = "2026-10-01",
+    ) => ({
+      sourceName,
+      sourceUrl,
+      authority,
+      exactIdentifier: "L85110KA1981PLC013115",
+      entityName,
+      rawNameVariant: `${entityName} - L85110KA1981PLC013115`,
+      entityType: "Company",
+      incorporationDate: "02 Jul 1981",
+      registeredLocation: "Bengaluru, Karnataka",
+      legalStatus: "Active",
+      exactMatchingText,
+      sourceDate,
+    });
+
+    const rawEvidence = [
+      makeItem("https://www.zaubacorp.com/1", "zaubacorp.com", "secondary-registry", "INFOSYS LIMITED", "ZaubaCorp lists INFOSYS LIMITED with CIN L85110KA1981PLC013115 in Bangalore."),
+      // Same domain duplicate — must count as raw=5, independent=4 for INFOSYS LIMITED!
+      makeItem("https://www.zaubacorp.com/2", "zaubacorp.com", "secondary-registry", "INFOSYS LIMITED", "ZaubaCorp mirror page for INFOSYS LIMITED CIN L85110KA1981PLC013115."),
+      makeItem("https://www.tofler.in/1", "tofler.in", "secondary-registry", "INFOSYS LIMITED", "Tofler corporate filing record for INFOSYS LIMITED CIN L85110KA1981PLC013115 active."),
+      makeItem("https://www.instafinancials.com/1", "instafinancials.com", "secondary-registry", "INFOSYS LIMITED", "Instafinancials profile of INFOSYS LIMITED incorporated 1981 under L85110KA1981PLC013115."),
+      makeItem("https://www.thecompanycheck.com/1", "thecompanycheck.com", "secondary-registry", "INFOSYS LIMITED", "TheCompanyCheck overview of INFOSYS LIMITED active listed L85110KA1981PLC013115."),
+      // Minority competing candidate from 1 secondary registry (3 pts vs 12 pts)
+      makeItem("https://www.falconebiz.com/1", "falconebiz.com", "secondary-registry", "INFOSYS PRIVATE LIMITED", "FalconEbiz entry listing INFOSYS PRIVATE LIMITED under CIN L85110KA1981PLC013115."),
+    ];
+
+    const classified = classifyLiveEvidence({
+      input: "L85110KA1981PLC013115",
+      displayId: "L85110KA1981PLC013115",
+      normalizedId: "L85110KA1981PLC013115",
+      identifierType: "CIN",
+      structurallyValid: true,
+      queriesRun: buildLiveVerificationQueries("L85110KA1981PLC013115", "CIN"),
+      evidence: rawEvidence,
+      hadSearchFailure: false,
+      mode: "live-web",
+    });
+
+    // Clear weighted leader selected automatically (NOT blank CONFLICT!)
+    expect(classified.verificationStatus).toBe("CORROBORATED");
+    expect(classified.entityName).toBe("INFOSYS LIMITED");
+    expect(classified.nameRanking?.primaryRegisteredName).toBe("INFOSYS LIMITED");
+    expect(classified.nameRanking?.rawMatchingResultCount).toBe(6);
+    expect(classified.nameRanking?.independentSupportingSourceCount).toBe(4);
+    expect(classified.nameRanking?.genuineConflict).toBe(true);
+    expect(classified.nameRanking?.conflictExplanation).toMatch(/source-weighted ranking/i);
+    expect(classified.nameRanking?.candidateRanking[0].weightedEvidenceScore).toBe(12);
+    expect(classified.nameRanking?.candidateRanking[1].name).toBe("INFOSYS PRIVATE LIMITED");
+    expect(classified.nameRanking?.candidateRanking[1].weightedEvidenceScore).toBe(3);
+    expect(classified.nameRanking?.confidenceScore).toBeGreaterThanOrEqual(70);
+    expect(classified.nameRanking?.confidenceLabel).toMatch(/^(HIGH|VERY HIGH)$/);
+
+    // Official MCA source (5 pts) beats 1 secondary registry (3 pts)
+    const mcaWins = rankEntityNameCandidates(
+      [
+        makeItem("https://www.mca.gov.in/1", "mca.gov.in", "authoritative", "CORRECT ENTITY LIMITED", "MCA master record CORRECT ENTITY LIMITED L85110KA1981PLC013115."),
+        makeItem("https://www.zaubacorp.com/1", "zaubacorp.com", "secondary-registry", "OUTDATED NAME LIMITED", "ZaubaCorp record OUTDATED NAME LIMITED L85110KA1981PLC013115."),
+      ],
+      [
+        makeItem("https://www.mca.gov.in/1", "mca.gov.in", "authoritative", "CORRECT ENTITY LIMITED", "MCA master record CORRECT ENTITY LIMITED L85110KA1981PLC013115."),
+        makeItem("https://www.zaubacorp.com/1", "zaubacorp.com", "secondary-registry", "OUTDATED NAME LIMITED", "ZaubaCorp record OUTDATED NAME LIMITED L85110KA1981PLC013115."),
+      ],
+      "L85110KA1981PLC013115",
+    );
+    expect(mcaWins.isUnresolvedTie).toBe(false);
+    expect(mcaWins.ranking.primaryRegisteredName).toBe("CORRECT ENTITY LIMITED");
+    expect(mcaWins.ranking.candidateRanking[0].weightedEvidenceScore).toBe(5);
+    expect(mcaWins.ranking.candidateRanking[1].weightedEvidenceScore).toBe(3);
   });
 });

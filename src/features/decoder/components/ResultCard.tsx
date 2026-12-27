@@ -394,7 +394,7 @@ export function ResultCard({ result, autoLookup = false, initialLookup }: Result
           )}
           {!canLookup && result.type !== "UNKNOWN" && (
             <p className="mt-1 font-body text-xs font-semibold text-destructive">
-              Registered entity: Not searched — identifier failed validation.
+              Invalid identifier — company research skipped.
             </p>
           )}
           <p className="mt-1 font-body text-xs text-muted-foreground">{result.summary}</p>
@@ -558,19 +558,35 @@ export function ResultCard({ result, autoLookup = false, initialLookup }: Result
                 <Building2 className="h-5 w-5 shrink-0" aria-hidden="true" />
                 <div className="min-w-0">
                   <p className="font-body text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">
-                    Live Web Verification ({liveVerification.queriesRun.length} exact queries · {liveVerification.independentSourceCount} independent source{liveVerification.independentSourceCount === 1 ? "" : "s"})
+                    {liveVerification.entityName ? "Primary registered name" : "Live web verification"} ({liveVerification.queriesRun.length} exact queries · {liveVerification.independentSourceCount} independent source{liveVerification.independentSourceCount === 1 ? "" : "s"})
                   </p>
                   <p className="break-words font-display text-2xl leading-tight tracking-wide">
                     {liveVerification.entityName ??
                       (liveVerification.verificationStatus === "CONFLICT"
-                        ? "Conflicting entity names found — manual MCA verification required."
-                        : "Registered entity could not be verified from retrieved evidence.")}
+                        ? "Conflicting entity names tied — manual MCA verification required."
+                        : "Format valid — registered entity not established by available research.")}
                   </p>
+                  {liveVerification.nameRanking && liveVerification.nameRanking.primaryRegisteredName && (
+                    <p className="mt-0.5 font-body text-xs font-semibold text-muted-foreground">
+                      {liveVerification.nameRanking.independentSupportingSourceCount} independent source
+                      {liveVerification.nameRanking.independentSupportingSourceCount === 1 ? "" : "s"} support this name
+                      {liveVerification.nameRanking.rawMatchingResultCount > liveVerification.nameRanking.independentSupportingSourceCount
+                        ? ` (${liveVerification.nameRanking.rawMatchingResultCount} raw matches deduplicated)`
+                        : ""}
+                    </p>
+                  )}
                 </div>
               </div>
-              <span className={`inline-flex items-center gap-1 border-2 px-2 py-0.5 font-body text-[11px] font-extrabold uppercase tracking-wide ${STATUS_BADGE_STYLE[liveVerification.verificationStatus].className}`}>
-                {STATUS_BADGE_STYLE[liveVerification.verificationStatus].label}
-              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {liveVerification.nameRanking && liveVerification.nameRanking.confidenceScore > 0 && (
+                  <span className="inline-flex items-center gap-1 border-2 border-ink bg-hero-yellow px-2 py-0.5 font-body text-[11px] font-extrabold uppercase tracking-wide text-[#0d0d0d]">
+                    Confidence: {liveVerification.nameRanking.confidenceLabel} ({liveVerification.nameRanking.confidenceScore}%)
+                  </span>
+                )}
+                <span className={`inline-flex items-center gap-1 border-2 px-2 py-0.5 font-body text-[11px] font-extrabold uppercase tracking-wide ${STATUS_BADGE_STYLE[liveVerification.verificationStatus].className}`}>
+                  {STATUS_BADGE_STYLE[liveVerification.verificationStatus].label}
+                </span>
+              </div>
             </div>
 
             <dl className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
@@ -611,6 +627,79 @@ export function ResultCard({ result, autoLookup = false, initialLookup }: Result
                 <strong>Discrepancy:</strong> {liveVerification.discrepancyNote}
               </div>
             )}
+
+            {liveVerification.nameRanking &&
+              (liveVerification.nameRanking.candidateRanking.length > 0 ||
+                liveVerification.nameRanking.otherNamesFound.length > 0) && (
+                <details className="mt-2.5 border-2 border-ink bg-background p-2.5">
+                  <summary className="cursor-pointer font-body text-xs font-extrabold uppercase tracking-wide">
+                    View name-ranking research ({liveVerification.nameRanking.candidateRanking.length} candidate
+                    {liveVerification.nameRanking.candidateRanking.length === 1 ? "" : "s"} ·{" "}
+                    {liveVerification.nameRanking.rawMatchingResultCount} raw /{" "}
+                    {liveVerification.nameRanking.independentSupportingSourceCount} independent)
+                  </summary>
+                  <div className="mt-2.5 space-y-2.5 border-t border-dashed border-ink/40 pt-2.5 font-body text-xs">
+                    <p className="text-muted-foreground">{liveVerification.nameRanking.selectionExplanation}</p>
+
+                    {liveVerification.nameRanking.candidateRanking.length > 0 && (
+                      <div className="space-y-2">
+                        {liveVerification.nameRanking.candidateRanking.map((cand, idx) => (
+                          <div
+                            key={`${cand.normalizedName}-${idx}`}
+                            className={`border-2 p-2 ${idx === 0 && liveVerification.nameRanking?.primaryRegisteredName ? "border-ink bg-hero-yellow/15" : "border-ink/40 bg-card"}`}
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="font-bold">
+                                {idx === 0 && liveVerification.nameRanking?.primaryRegisteredName ? "#1 · " : `#${idx + 1} · `}
+                                {cand.name}
+                              </span>
+                              <span className="text-[11px] font-bold">
+                                {cand.weightedEvidenceScore} pts · {cand.confidenceShare}% share
+                              </span>
+                            </div>
+                            <p className="mt-0.5 text-[11px] text-muted-foreground">
+                              {cand.independentSourceCount} independent source
+                              {cand.independentSourceCount === 1 ? "" : "s"} · {cand.rawResultCount} raw match
+                              {cand.rawResultCount === 1 ? "" : "es"}
+                              {cand.authoritativeSourceCount > 0 ? ` · ${cand.authoritativeSourceCount} authoritative` : ""}
+                            </p>
+                            <div className="mt-1 flex flex-wrap gap-x-2.5 gap-y-1">
+                              {cand.supportingSources.map((src) => (
+                                <a
+                                  key={src.url}
+                                  href={src.url}
+                                  target="_blank"
+                                  rel="noreferrer noopener"
+                                  className="inline-flex items-center gap-0.5 text-[11px] font-semibold underline underline-offset-2"
+                                >
+                                  {src.sourceName} (+{src.weight})
+                                  <ExternalLink className="h-2.5 w-2.5" aria-hidden="true" />
+                                </a>
+                              ))}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {liveVerification.nameRanking.otherNamesFound.length > 0 && (
+                      <div className="space-y-1 border-t border-dashed border-ink/30 pt-2">
+                        <p className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">
+                          Other names found in web research
+                        </p>
+                        <ul className="space-y-1">
+                          {liveVerification.nameRanking.otherNamesFound.map((alt, idx) => (
+                            <li key={`${alt.name}-${idx}`} className="text-[11px]">
+                              <span className="font-semibold">{alt.name}</span>{" "}
+                              <span className="text-muted-foreground">— {alt.explanation}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+                </details>
+              )}
 
             {liveVerification.analysis && (
               <div className="mt-3 space-y-3 border-t-2 border-dashed border-ink/40 pt-3">

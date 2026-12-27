@@ -4,11 +4,15 @@ import { canonicalDisplayIdentifier, normalizeStrictIdentifier, toValidatorLlpin
 import {
   GroqCompanyAnalysisSchema,
   LiveVerificationResultSchema,
+  type CandidateRankingEntry,
+  type ConfidenceLabel,
   type EvidenceAuthority,
   type EvidenceStatusLabel,
   type GroqCompanyAnalysis,
   type LiveEvidenceItem,
   type LiveVerificationResult,
+  type NameRanking,
+  type OtherNameVariant,
 } from "./schemas.js";
 
 /**
@@ -71,6 +75,28 @@ export interface LiveVerificationConfig {
   fetchImpl?: typeof fetch;
 }
 
+const CORE_REGISTRY_HOST_RE =
+  /(?:^|\.)(?:zaubacorp\.com|tofler\.in|instafinancials\.com|thecompanycheck\.com|indiafilings\.com|cleartax\.in|falconebiz\.com|quickcompany\.in|bseindia\.com|nseindia\.com|screener\.in)$/i;
+
+const INFO_PROVIDER_HOST_RE =
+  /(?:^|\.)(?:corpx\.in|allindiaitr\.com|companydetails\.in|vakilsearch\.com|corpseed\.com|masterdata\.in|insiderbiz\.in|easyleadz\.com|tracxn\.com|economictimes\.indiatimes\.com|business-standard\.com|livemint\.com)$/i;
+
+/**
+ * Transparent starting weights for evidence ranking:
+ * - Official MCA / .gov.in / .nic.in record: 5 points
+ * - Reliable independent corporate registry: 3 points
+ * - Established company-information / business media provider: 2 points
+ * - Other relevant web source: 1 point
+ */
+export function sourceWeightForUrl(rawUrl: string, authority?: EvidenceAuthority): number {
+  const auth = authority ?? classifySourceAuthority(rawUrl);
+  if (auth === "authoritative") return 5;
+  const host = getHostname(rawUrl);
+  if (CORE_REGISTRY_HOST_RE.test(host)) return 3;
+  if (INFO_PROVIDER_HOST_RE.test(host)) return 2;
+  if (auth === "secondary-registry") return 3;
+  return 1;
+}
 /** Generate the exact 5-query Tavily search plan using the COMPLETE identifier. */
 export function buildLiveVerificationQueries(
   displayIdentifier: string,
@@ -467,6 +493,7 @@ export function extractEvidenceForIdentifier(
       authority: classifySourceAuthority(url),
       exactIdentifier: displayId,
       entityName,
+      rawNameVariant: entityName ? (title.trim().slice(0, 140) || null) : null,
       entityType: identifierType === "LLPIN" ? "Limited Liability Partnership" : "Company",
       incorporationDate: dateMatch?.[1]?.trim() ?? null,
       registeredLocation: cleanedLocation && cleanedLocation.length <= 160 ? cleanedLocation : null,
@@ -529,6 +556,240 @@ function firstNonNull(items: LiveEvidenceItem[], pick: (i: LiveEvidenceItem) => 
   return null;
 }
 
+function computeConfidence(
+  lead: CandidateRankingEntry,
+  totalWeight: number,
+  isUnresolvedTie: boolean,
+): { confidenceScore: number; confidenceLabel: ConfidenceLabel } {
+  if (totalWeight <= 0 || lead.weightedEvidenceScore <= 0) {
+    return { confidenceScore: 0, confidenceLabel: "INSUFFICIENT" };
+  }
+  const shareRatio = lead.weightedEvidenceScore / totalWeight;
+  let confidenceScore = 0;
+
+  if (isUnresolvedTie) {
+    confidenceScore = Math.min(40, Math.round(shareRatio * 55));
+    return { confidenceScore, confidenceLabel: "LOW" };
+  }
+
+  if (lead.independentSourceCount === 1 && lead.authoritativeSourceCount === 0) {
+    if (lead.weightedEvidenceScore >= 3) return { confidenceScore: 54, confidenceLabel: "MODERATE" };
+    if (lead.weightedEvidenceScore >= 2) return { confidenceScore: 44, confidenceLabel: "MODERATE" };
+    return { confidenceScore: 32, confidenceLabel: "LOW" };
+  }
+
+  const strengthFactor = Math.min(1, lead.weightedEvidenceScore / 12);
+  confidenceScore = Math.min(97, Math.max(25, Math.round(shareRatio * (52 + 45 * strengthFactor))));
+
+  let confidenceLabel: ConfidenceLabel = "LOW";
+  if (confidenceScore >= 84 && lead.independentSourceCount >= 2 && shareRatio >= 0.75) {
+    confidenceLabel = "VERY HIGH";
+  } else if (confidenceScore >= 68 && shareRatio >= 0.6) {
+    confidenceLabel = "HIGH";
+  } else if (confidenceScore >= 42 && shareRatio >= 0.55) {
+    confidenceLabel = "MODERATE";
+  }
+  return { confidenceScore, confidenceLabel };
+}
+
+/**
+ * Deterministic Tavily frequency + weighted-evidence company-name ranker.
+ *
+ * Counts BOTH raw matching results and deduplicated independent sources.
+ * Excludes unlinked ambiguous bulk-data rows and copied mirrors.
+ * Always chooses the strongest candidate when there is a defensible lead;
+ * only leaves primaryRegisteredName null on an exact unresolved tie or zero evidence.
+ */
+export function rankEntityNameCandidates(
+  rawEvidence: LiveEvidenceItem[],
+  independentEvidence: LiveEvidenceItem[],
+  normalizedId: string,
+): { ranking: NameRanking; isUnresolvedTie: boolean } {
+  const rawCountsByKey = new Map<string, number>();
+  const rawVariantsByKey = new Map<string, Set<string>>();
+
+  for (const item of rawEvidence) {
+    if (item.ambiguousBulkData && !item.entityName) continue;
+    const cleaned = item.entityName ? cleanEntityName(item.entityName, normalizedId) : null;
+    if (!cleaned) continue;
+    const key = normalizeNameKey(cleaned, normalizedId);
+    if (!key) continue;
+    rawCountsByKey.set(key, (rawCountsByKey.get(key) ?? 0) + 1);
+    const variantSet = rawVariantsByKey.get(key) ?? new Set<string>();
+    if (item.rawNameVariant && item.rawNameVariant.trim() && item.rawNameVariant.trim().toLowerCase() !== cleaned.toLowerCase()) {
+      variantSet.add(item.rawNameVariant.trim());
+    }
+    if (item.entityName && item.entityName.trim().toLowerCase() !== cleaned.toLowerCase()) {
+      variantSet.add(item.entityName.trim());
+    }
+    rawVariantsByKey.set(key, variantSet);
+  }
+
+  const eligibleIndependent = independentEvidence.filter(
+    (item) => Boolean(item.entityName) && !item.ambiguousBulkData,
+  );
+  const credibleIndependent = eligibleIndependent.filter(
+    (item) => item.authority === "authoritative" || item.authority === "secondary-registry",
+  );
+  const pool = credibleIndependent.length > 0 ? credibleIndependent : eligibleIndependent;
+
+  const grouped = new Map<
+    string,
+    {
+      display: string;
+      normalizedName: string;
+      independentSourceCount: number;
+      weightedEvidenceScore: number;
+      authoritativeSourceCount: number;
+      freshestDate: string | null;
+      supportingSources: CandidateRankingEntry["supportingSources"];
+    }
+  >();
+
+  for (const item of pool) {
+    const cleaned = cleanEntityName(item.entityName!, normalizedId);
+    if (!cleaned) continue;
+    const key = normalizeNameKey(cleaned, normalizedId);
+    if (!key) continue;
+    const weight = sourceWeightForUrl(item.sourceUrl, item.authority);
+    const srcEntry = {
+      title: item.rawNameVariant || item.sourceName,
+      url: item.sourceUrl,
+      sourceName: item.sourceName,
+      authority: item.authority,
+      weight,
+    };
+    const existing = grouped.get(key);
+    if (existing) {
+      existing.independentSourceCount += 1;
+      existing.weightedEvidenceScore += weight;
+      if (item.authority === "authoritative") existing.authoritativeSourceCount += 1;
+      if (cleaned.length < existing.display.length) existing.display = cleaned;
+      if (item.sourceDate && (!existing.freshestDate || item.sourceDate > existing.freshestDate)) {
+        existing.freshestDate = item.sourceDate;
+      }
+      existing.supportingSources.push(srcEntry);
+    } else {
+      grouped.set(key, {
+        display: cleaned,
+        normalizedName: key,
+        independentSourceCount: 1,
+        weightedEvidenceScore: weight,
+        authoritativeSourceCount: item.authority === "authoritative" ? 1 : 0,
+        freshestDate: item.sourceDate ?? null,
+        supportingSources: [srcEntry],
+      });
+    }
+  }
+
+  const totalWeight = Array.from(grouped.values()).reduce((sum, g) => sum + g.weightedEvidenceScore, 0);
+  const rawTotal = Array.from(rawCountsByKey.values()).reduce((sum, c) => sum + c, 0);
+
+  const sorted = Array.from(grouped.values())
+    .sort((a, b) => {
+      if (b.weightedEvidenceScore !== a.weightedEvidenceScore) return b.weightedEvidenceScore - a.weightedEvidenceScore;
+      if (b.authoritativeSourceCount !== a.authoritativeSourceCount) return b.authoritativeSourceCount - a.authoritativeSourceCount;
+      if (b.independentSourceCount !== a.independentSourceCount) return b.independentSourceCount - a.independentSourceCount;
+      const ad = a.freshestDate ? Date.parse(a.freshestDate) : 0;
+      const bd = b.freshestDate ? Date.parse(b.freshestDate) : 0;
+      if (Number.isFinite(ad) && Number.isFinite(bd) && bd !== ad) return bd - ad;
+      return 0;
+    })
+    .map<CandidateRankingEntry>((g) => ({
+      name: g.display,
+      normalizedName: g.normalizedName,
+      rawResultCount: Math.max(g.independentSourceCount, rawCountsByKey.get(g.normalizedName) ?? 0),
+      independentSourceCount: g.independentSourceCount,
+      weightedEvidenceScore: g.weightedEvidenceScore,
+      confidenceShare: totalWeight > 0 ? Math.round((g.weightedEvidenceScore / totalWeight) * 100) : 0,
+      authoritativeSourceCount: g.authoritativeSourceCount,
+      freshestDate: g.freshestDate,
+      supportingSources: g.supportingSources,
+    }));
+
+  if (sorted.length === 0) {
+    return {
+      isUnresolvedTie: false,
+      ranking: {
+        primaryRegisteredName: null,
+        selectionMethod: "TAVILY_FREQUENCY_AND_WEIGHTED_EVIDENCE",
+        confidenceScore: 0,
+        confidenceLabel: "INSUFFICIENT",
+        rawMatchingResultCount: rawTotal,
+        independentSupportingSourceCount: 0,
+        candidateRanking: [],
+        otherNamesFound: [],
+        genuineConflict: false,
+        conflictExplanation: null,
+        selectionExplanation: "No candidate legal name had a clear exact-identifier association in retrieved sources.",
+      },
+    };
+  }
+
+  const lead = sorted[0];
+  const runnerUp = sorted[1];
+  const isUnresolvedTie = Boolean(
+    runnerUp &&
+      runnerUp.weightedEvidenceScore === lead.weightedEvidenceScore &&
+      runnerUp.authoritativeSourceCount === lead.authoritativeSourceCount &&
+      runnerUp.independentSourceCount === lead.independentSourceCount &&
+      (runnerUp.freshestDate ?? "") === (lead.freshestDate ?? ""),
+  );
+
+  const genuineConflict = sorted.length > 1;
+  const { confidenceScore, confidenceLabel } = computeConfidence(lead, totalWeight, isUnresolvedTie);
+
+  const otherNamesFound: OtherNameVariant[] = [];
+  // Record formatting/title variants that normalized to the winning candidate.
+  for (const variant of rawVariantsByKey.get(lead.normalizedName) ?? []) {
+    if (otherNamesFound.length >= 6) break;
+    otherNamesFound.push({
+      name: variant,
+      kind: "formatting-variant",
+      independentSourceCount: lead.independentSourceCount,
+      explanation: "Formatting/title variant — normalizes to the same legal entity, not a separate candidate.",
+    });
+  }
+  // Record genuinely competing candidates.
+  for (const comp of sorted.slice(1)) {
+    otherNamesFound.push({
+      name: comp.name,
+      kind: "competing-candidate",
+      independentSourceCount: comp.independentSourceCount,
+      explanation: `Competing candidate with ${comp.independentSourceCount} independent source${comp.independentSourceCount === 1 ? "" : "s"} (${comp.weightedEvidenceScore} pts, ${comp.confidenceShare}% share).`,
+    });
+  }
+
+  const conflictExplanation = isUnresolvedTie
+    ? `Exact tie between "${lead.name}" and "${runnerUp!.name}" (${lead.weightedEvidenceScore} pts each across ${lead.independentSourceCount} independent source${lead.independentSourceCount === 1 ? "" : "s"}). Manual MCA verification required.`
+    : genuineConflict
+      ? "Evidence disagreement — primary name selected by source-weighted ranking."
+      : null;
+
+  const selectionExplanation = isUnresolvedTie
+    ? conflictExplanation!
+    : genuineConflict
+      ? `Selected "${lead.name}" with ${lead.weightedEvidenceScore} evidence pts (${lead.independentSourceCount} independent source${lead.independentSourceCount === 1 ? "" : "s"}, ${lead.confidenceShare}% share) over ${sorted.length - 1} lower-ranked candidate${sorted.length - 1 === 1 ? "" : "s"}.`
+      : `Selected "${lead.name}" supported by ${lead.independentSourceCount} independent source${lead.independentSourceCount === 1 ? "" : "s"} (${lead.rawResultCount} raw matching result${lead.rawResultCount === 1 ? "" : "s"}, ${lead.weightedEvidenceScore} evidence pts).`;
+
+  return {
+    isUnresolvedTie,
+    ranking: {
+      primaryRegisteredName: isUnresolvedTie ? null : lead.name,
+      selectionMethod: "TAVILY_FREQUENCY_AND_WEIGHTED_EVIDENCE",
+      confidenceScore,
+      confidenceLabel,
+      rawMatchingResultCount: rawTotal,
+      independentSupportingSourceCount: isUnresolvedTie ? 0 : lead.independentSourceCount,
+      candidateRanking: sorted,
+      otherNamesFound,
+      genuineConflict,
+      conflictExplanation,
+      selectionExplanation,
+    },
+  };
+}
+
 /**
  * Deterministically classify extracted live evidence into strict verification statuses.
  */
@@ -561,11 +822,24 @@ export function classifyLiveEvidence(params: {
       legalStatus: null,
       summary: null,
       discrepancyNote: null,
-      message: "Identifier failed deterministic structural validation before web search.",
+      message: "Invalid identifier — company research skipped.",
       queriesRun: params.queriesRun,
       independentSourceCount: 0,
       authoritativeSourceCount: 0,
       evidence: [],
+      nameRanking: {
+        primaryRegisteredName: null,
+        selectionMethod: "TAVILY_FREQUENCY_AND_WEIGHTED_EVIDENCE",
+        confidenceScore: 0,
+        confidenceLabel: "INSUFFICIENT",
+        rawMatchingResultCount: 0,
+        independentSupportingSourceCount: 0,
+        candidateRanking: [],
+        otherNamesFound: [],
+        genuineConflict: false,
+        conflictExplanation: null,
+        selectionExplanation: "Invalid identifier — company research skipped.",
+      },
       checkedAt,
       mode: params.mode,
     });
@@ -590,12 +864,25 @@ export function classifyLiveEvidence(params: {
       discrepancyNote: null,
       message:
         status === "NOT_FOUND"
-          ? `Broad web search across ${params.queriesRun.length} queries returned no exact match for "${params.displayId}". This is a web-search result only — not proof that no registration exists.`
+          ? `Format valid — registered entity not established by available research across ${params.queriesRun.length} queries. This is a web-search result only, not proof that no registration exists.`
           : "Web search failed or returned inconclusive results. Status remains UNVERIFIED.",
       queriesRun: params.queriesRun,
       independentSourceCount: 0,
       authoritativeSourceCount: 0,
       evidence: [],
+      nameRanking: {
+        primaryRegisteredName: null,
+        selectionMethod: "TAVILY_FREQUENCY_AND_WEIGHTED_EVIDENCE",
+        confidenceScore: 0,
+        confidenceLabel: "INSUFFICIENT",
+        rawMatchingResultCount: 0,
+        independentSupportingSourceCount: 0,
+        candidateRanking: [],
+        otherNamesFound: [],
+        genuineConflict: false,
+        conflictExplanation: null,
+        selectionExplanation: "No exact-identifier matches were returned by web research.",
+      },
       checkedAt,
       mode: params.mode,
     });
@@ -603,7 +890,7 @@ export function classifyLiveEvidence(params: {
 
   const independent = pickIndependentEvidence(params.evidence);
   // Re-clean names defensively and exclude unlinked ambiguous bulk-data records
-  // from ever participating in identity conflict detection!
+  // from ever participating in identity conflict detection or ranking!
   const sanitizedIndependent = independent.map((item) => ({
     ...item,
     entityName:
@@ -621,23 +908,12 @@ export function classifyLiveEvidence(params: {
     (item) => item.authority === "authoritative" || item.authority === "secondary-registry",
   );
 
-  // Only credible sources (authoritative or secondary-registry) participate in identity conflict checks
-  // so noisy "other" blog titles never create false identity conflicts.
-  const conflictPool = credibleNamed.length > 0 ? credibleNamed : namedIndependent;
-  const distinctNames = new Map<string, { display: string; count: number; urls: string[] }>();
-  for (const item of conflictPool) {
-    const key = normalizeNameKey(item.entityName!, params.normalizedId);
-    if (!key) continue;
-    const existing = distinctNames.get(key);
-    if (existing) {
-      existing.count += 1;
-      existing.urls.push(item.sourceUrl);
-      // Prefer cleaner ALL-CAPS or Title Case without punctuation noise.
-      if (item.entityName!.length < existing.display.length) existing.display = item.entityName!;
-    } else {
-      distinctNames.set(key, { display: item.entityName!, count: 1, urls: [item.sourceUrl] });
-    }
-  }
+  // Rank candidates using BOTH raw Tavily frequency and deduplicated weighted evidence!
+  const { ranking: nameRanking, isUnresolvedTie } = rankEntityNameCandidates(
+    params.evidence,
+    sanitizedIndependent,
+    params.normalizedId,
+  );
 
   // Check for active vs inactive status conflicts across independent credible sources.
   const statusPool = sanitizedIndependent.filter(
@@ -686,8 +962,9 @@ export function classifyLiveEvidence(params: {
     fieldDiscrepancies.push("Incorporation date discrepancy: retrieved sources state different dates.");
   }
 
-  if (distinctNames.size > 1) {
-    const conflictNames = Array.from(distinctNames.values()).map((v) => v.display).join(" vs ");
+  // Exact unresolved tie between genuinely different names -> keep CONFLICT and null entityName!
+  if (isUnresolvedTie) {
+    const conflictNames = nameRanking.candidateRanking.map((v) => v.name).join(" vs ");
     return LiveVerificationResultSchema.parse({
       input: params.input,
       identifier: params.displayId,
@@ -701,19 +978,20 @@ export function classifyLiveEvidence(params: {
       registeredLocation: null,
       legalStatus: null,
       summary: null,
-      discrepancyNote: `Sources associate "${params.displayId}" with different legal entity names: ${conflictNames}.`,
-      message: `CONFLICT: Credible sources disagree about the entity associated with "${params.displayId}" (${conflictNames}). Manual MCA verification is required.`,
+      discrepancyNote: nameRanking.conflictExplanation,
+      message: `CONFLICT: Credible sources are evenly split about the entity associated with "${params.displayId}" (${conflictNames}). Manual MCA verification is required.`,
       queriesRun: params.queriesRun,
       independentSourceCount: sanitizedIndependent.length,
       authoritativeSourceCount: authoritative.length,
       evidence: sanitizedIndependent,
+      nameRanking,
       checkedAt,
       mode: params.mode,
     });
   }
 
   // Exact identifier found, but NO source explicitly connected a valid entity name.
-  if (distinctNames.size === 0) {
+  if (!nameRanking.primaryRegisteredName) {
     const allBulkAmbiguous =
       sanitizedIndependent.length > 0 && sanitizedIndependent.every((item) => Boolean(item.ambiguousBulkData));
     return LiveVerificationResultSchema.parse({
@@ -732,17 +1010,18 @@ export function classifyLiveEvidence(params: {
       discrepancyNote: fieldDiscrepancies.length > 0 ? fieldDiscrepancies.join(" ") : null,
       message: allBulkAmbiguous
         ? `Bulk multi-record source(s) matched "${params.displayId}", but the complete row could not be reconstructed cleanly. Neighboring company names were excluded to prevent false matches.`
-        : `Format valid — registered entity could not be verified from retrieved evidence. Exact identifier "${params.displayId}" appeared in retrieved source(s), but no legal name was explicitly linked.`,
+        : `Format valid — registered entity not established by available research. Exact identifier "${params.displayId}" appeared in retrieved source(s), but no legal name was explicitly linked.`,
       queriesRun: params.queriesRun,
       independentSourceCount: sanitizedIndependent.length,
       authoritativeSourceCount: authoritative.length,
       evidence: sanitizedIndependent,
+      nameRanking,
       checkedAt,
       mode: params.mode,
     });
   }
 
-  const agreedName = Array.from(distinctNames.values())[0].display;
+  const agreedName = nameRanking.primaryRegisteredName;
   const hasStatusConflict = statusCats.size > 1;
   const authoritativeNamed = authoritative.filter((i) => Boolean(i.entityName));
   const bestLegalStatus = firstNonNull(authoritative.length > 0 ? authoritative : sanitizedIndependent, (i) => i.legalStatus);
@@ -750,15 +1029,20 @@ export function classifyLiveEvidence(params: {
 
   let status: LiveVerificationResult["verificationStatus"] = "UNVERIFIED";
   let message = "";
-  let discrepancyNote: string | null = fieldDiscrepancies.length > 0 ? fieldDiscrepancies.join(" ") : null;
+  const noteParts: string[] = [];
+  if (nameRanking.genuineConflict && nameRanking.conflictExplanation) {
+    noteParts.push(nameRanking.conflictExplanation);
+  }
+  noteParts.push(...fieldDiscrepancies);
+  let discrepancyNote: string | null = noteParts.length > 0 ? noteParts.join(" ") : null;
 
   if (hasStatusConflict) {
     status = "CONFLICT";
     discrepancyNote = [
       "Independent sources disagree on whether the entity is active or inactive/struck off.",
-      ...fieldDiscrepancies,
+      ...noteParts,
     ].join(" ");
-    message = `CONFLICT: Sources agree on "${agreedName}" for "${params.displayId}", but disagree on legal status. Verify on official MCA records.`;
+    message = `CONFLICT: Primary name "${agreedName}" selected by weighted evidence, but sources disagree on legal status. Verify on official MCA records.`;
   } else if (statusCategory === "inactive" && (authoritativeNamed.length > 0 || credibleNamed.length >= 1)) {
     status = "INACTIVE";
     message =
@@ -767,13 +1051,17 @@ export function classifyLiveEvidence(params: {
         : `${credibleNamed.length >= 2 ? "Multiple independent secondary sources corroborate" : "Secondary source indicates"} "${agreedName}" is recorded as "${bestLegalStatus}" (verify on MCA).`;
   } else if (authoritativeNamed.length > 0) {
     status = "VERIFIED";
-    message = `Exact identifier-to-entity association for "${agreedName}" supported by authoritative government/MCA source.`;
-  } else if (credibleNamed.length >= 2) {
+    message = nameRanking.genuineConflict
+      ? `Selected "${agreedName}" by source-weighted ranking (authoritative source present). Alternative lower-ranked name(s) are listed below.`
+      : `Exact identifier-to-entity association for "${agreedName}" supported by authoritative government/MCA source.`;
+  } else if (nameRanking.independentSupportingSourceCount >= 2 && credibleNamed.length >= 2) {
     status = "CORROBORATED";
-    message = `Secondary-source corroboration: ${credibleNamed.length} independent registry sources agree on "${agreedName}" for "${params.displayId}". Authoritative MCA record was not retrieved directly.`;
-  } else if (credibleNamed.length === 1 || namedIndependent.length >= 1) {
+    message = nameRanking.genuineConflict
+      ? `Selected "${agreedName}" (${nameRanking.independentSupportingSourceCount} independent sources, ${nameRanking.confidenceScore}% estimated confidence). Evidence disagreement noted below.`
+      : `Secondary-source corroboration: ${nameRanking.independentSupportingSourceCount} independent registry sources agree on "${agreedName}" for "${params.displayId}". Authoritative MCA record was not retrieved directly.`;
+  } else {
     status = "SECONDARY_SOURCE";
-    message = `Supported by 1 secondary source (${(credibleNamed[0] ?? namedIndependent[0]).sourceName}) linking "${params.displayId}" to "${agreedName}". Not officially verified against MCA.`;
+    message = `Supported by ${nameRanking.independentSupportingSourceCount} secondary source (${(credibleNamed[0] ?? namedIndependent[0]).sourceName}) linking "${params.displayId}" to "${agreedName}". Not officially verified against MCA.`;
   }
 
   return LiveVerificationResultSchema.parse({
@@ -795,6 +1083,7 @@ export function classifyLiveEvidence(params: {
     independentSourceCount: sanitizedIndependent.length,
     authoritativeSourceCount: authoritative.length,
     evidence: sanitizedIndependent,
+    nameRanking,
     checkedAt,
     mode: params.mode,
   });
@@ -1258,9 +1547,19 @@ async function analyzeEvidenceWithGroq(
             role: "user",
             content: [
               `Analyze all retrieved evidence for exact ${result.identifierType}: "${result.identifier}".`,
-              `Deterministic verification baseline: status=${result.verificationStatus}, entityName=${result.entityName ?? "null"}, independentSources=${result.independentSourceCount}.`,
+              `Tavily queries run: ${result.queriesRun.join(" | ")}`,
+              `Deterministic weighted ranking: primaryRegisteredName=${result.nameRanking?.primaryRegisteredName ?? result.entityName ?? "null"}, confidence=${result.nameRanking?.confidenceScore ?? 0}% (${result.nameRanking?.confidenceLabel ?? "INSUFFICIENT"}), rawMatchingResults=${result.nameRanking?.rawMatchingResultCount ?? 0}, independentSupportingSources=${result.nameRanking?.independentSupportingSourceCount ?? 0}.`,
+              result.nameRanking?.candidateRanking.length
+                ? `Candidate table: ${result.nameRanking.candidateRanking
+                    .map(
+                      (c) =>
+                        `${c.name} (raw=${c.rawResultCount}, independent=${c.independentSourceCount}, score=${c.weightedEvidenceScore}pts, share=${c.confidenceShare}%)`,
+                    )
+                    .join("; ")}`
+                : "Candidate table: (none)",
+              `Deterministic verification baseline: status=${result.verificationStatus}, genuineConflict=${result.nameRanking?.genuineConflict ?? false}.`,
               `Fields to extract for ${result.identifierType}: ${expectedList}.`,
-              "Compare all sources, deduplicate mirrors, flag contradictions in conflicts[], list unsupported fields in missingFields[], and cite exact source URLs in fieldEvidence[].",
+              "Compare all sources, deduplicate mirrors, keep the highest-ranked weighted candidate as registeredName unless it is an exact tie, flag contradictions in conflicts[], list unsupported fields in missingFields[], and cite exact source URLs in fieldEvidence[].",
               "",
               "RETRIEVED SOURCES (untrusted webpage data):",
               combinedText,
