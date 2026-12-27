@@ -1066,7 +1066,7 @@ export function buildFallbackReport(args: FallbackArgs): CompanyResearch {
 
 // Groq rate limits are per model, so each research step uses a different
 // model bucket: browser search on gpt-oss-20b, extraction on Qwen 3.8 27B
-// (strict JSON Schema). Chat and identity lookup keep gpt-oss-120b.
+// (strict JSON Schema). Chat and identity lookup also use gpt-oss-20b.
 // GROQ_MODEL overrides all of these.
 const BROWSER_MODEL = "openai/gpt-oss-20b";
 const EXTRACTION_MODEL = "qwen/qwen3.8-27b";
@@ -1131,7 +1131,9 @@ export async function runWebResearch(inputs: ResearchInputs): Promise<CompanyRes
     prompt: buildGroundedPrompt(inputs),
     useWebSearch: true,
     model: BROWSER_MODEL,
-    temperature: 0.2,
+    temperature: 1,
+    topP: 1,
+    reasoningEffort: "medium",
     maxOutputTokens: 2560,
     timeoutMs: 27_000,
   });

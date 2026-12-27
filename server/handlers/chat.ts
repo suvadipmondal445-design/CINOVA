@@ -197,7 +197,9 @@ export const chatHandler: ApiHandler = async (req) => {
       prompt,
       systemInstruction: COPILOT_SYSTEM_INSTRUCTION,
       history: groqHistory,
-      temperature: 0.2,
+      temperature: 1,
+      topP: 1,
+      reasoningEffort: "medium",
       maxOutputTokens: 2048,
       timeoutMs: 28_000,
     });

@@ -44,7 +44,7 @@ export interface AiConfig {
 
 // Production models on Groq that support strict Structured Outputs and the
 // built-in browser_search tool (checked against Groq docs, December 2026).
-const FALLBACK_MODELS = ["openai/gpt-oss-120b", "openai/gpt-oss-20b"];
+const FALLBACK_MODELS = ["openai/gpt-oss-20b"];
 const API_URL = "https://api.groq.com/openai/v1/chat/completions";
 
 export function getAiConfig(): AiConfig {
@@ -94,6 +94,8 @@ export interface GroqCallOptions {
   model?: string;
   schemaName?: string;
   temperature?: number;
+  topP?: number;
+  reasoningEffort?: "low" | "medium" | "high";
   maxOutputTokens?: number;
   timeoutMs?: number;
 }
@@ -205,12 +207,13 @@ async function callModelOnce(model: string, apiKey: string, options: GroqCallOpt
   const body: Record<string, unknown> = {
     model,
     messages,
-    temperature: options.temperature ?? 0.2,
+    temperature: options.temperature ?? 1,
+    top_p: options.topP ?? 1,
     max_completion_tokens: options.maxOutputTokens ?? 2048,
   };
 
-  // GPT-OSS reasoning models: low effort keeps research and chat responses fast.
-  if (/^openai\/gpt-oss/i.test(model)) body.reasoning_effort = "low";
+  // GPT-OSS reasoning models: medium effort balances answer quality and speed.
+  if (/^openai\/gpt-oss/i.test(model)) body.reasoning_effort = options.reasoningEffort ?? "medium";
 
   if (options.useWebSearch) {
     body.tools = [{ type: "browser_search" }];

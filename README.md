@@ -97,7 +97,7 @@ CINOVA distinguishes LLPINs from CINs, validates length, prefix, separator and s
 Flow (implemented in `server/research.ts` and `server/handlers/research.ts`, fronted by `src/features/intelligence/`):
 
 1. **Identity** — if the query looks like a CIN/LLPIN it is decoded locally and attached to the report. `/api/company` can resolve identity from public sources when Groq is available.
-2. **Evidence collection (web mode)** — Groq (`openai/gpt-oss-120b` by default, automatic fallback to `openai/gpt-oss-20b` if the model is unavailable) with its **built-in browser search** gathers an evidence brief for the previous 3–5 financial years, prioritising MCA references, annual reports, official company websites, stock-exchange disclosures, reputable financial publications and reliable public databases.
+2. **Evidence collection (web mode)** — Groq (`openai/gpt-oss-20b` by default) with its **built-in browser search** gathers an evidence brief for the previous 3–5 financial years, prioritising MCA references, annual reports, official company websites, stock-exchange disclosures, reputable financial publications and reliable public databases.
 3. **Structured extraction** — a second Groq call with strict JSON Schema structured output converts the evidence into sections: identity, overview, what the company does, business activities, products/services, industry, business model, history timeline, financial years, numeric financial series, directors, filings, developments, risks and observations.
 4. **Server-side validation** — `sanitizeExtraction()` validates types and lengths, drops any history/financial/director/filing/development item without a valid source ID, validates financial series numbers, rejects invented source IDs, and merges structural facts from the decoded identifier.
 5. **Evidence chunks** — the report's structured facts, the web evidence brief and any user documents are split into bounded chunks. These power Copilot retrieval.
@@ -116,7 +116,7 @@ Flow (implemented in `server/research.ts` and `server/handlers/research.ts`, fro
 ## 5. Groq integration
 
 - OpenAI-compatible Chat Completions calls to `https://api.groq.com/openai/v1/chat/completions` with `Authorization: Bearer <key>` (server-side only). No SDK dependency.
-- **Model split**: web evidence collection uses `openai/gpt-oss-20b`; structured extraction uses `qwen/qwen3.8-27b`, which supports strict JSON Schema. Chat and identity lookup use `openai/gpt-oss-120b`. Groq rate limits are per model, so these tasks each have their own token and request budget. `GROQ_MODEL` overrides every model when set.
+- **Model split**: web evidence collection uses `openai/gpt-oss-20b`; structured extraction uses `qwen/qwen3.8-27b`, which supports strict JSON Schema. Chat and identity lookup also use `openai/gpt-oss-20b`. Groq rate limits are per model, so these tasks each have their own token and request budget. `GROQ_MODEL` overrides every model when set.
 - **Token budget**: Groq's base plan allows 8,000 tokens per minute per model. Requests are sized to fit: the evidence brief is capped at 900 words and extraction at 4,096 completion tokens. Heavy use can still reach the plan limit; the UI then shows the real wait time.
 - Built-in web research via the `browser_search` tool on `openai/gpt-oss-120b` / `openai/gpt-oss-20b` (`tools: [{ type: "browser_search" }]`, `tool_choice: "required"`). Source URLs are read from `message.executed_tools` (browser results / search results) and URL annotations. Browser search is not compatible with structured outputs, so web research makes two calls: an evidence brief, then a structured extraction.
 - Structured output via `response_format: { type: "json_schema", json_schema: { name, strict: true, schema } }`. The report schema is converted to strict JSON Schema (lower-case types, every object closed with `additionalProperties: false`, all fields required).
@@ -219,7 +219,7 @@ npm run preview              # preview the production build on 127.0.0.1:4173
 | Variable | Required | Purpose |
 | --- | --- | --- |
 | `GROQ_API_KEY` | For AI features | Server-side Groq key. Without it, AI research/Copilot return clear unavailable states while the decoder works fully. |
-| `GROQ_MODEL` | No | Overrides the Groq model. Default: `openai/gpt-oss-120b` (automatic fallback to `openai/gpt-oss-20b` when unset). The model must support strict Structured Outputs and the `browser_search` tool. |
+| `GROQ_MODEL` | No | Overrides the Groq model for every step. Default: `openai/gpt-oss-20b` for chat and web search, `qwen/qwen3.8-27b` for report extraction. The model must support strict Structured Outputs and, for web search, the `browser_search` tool. |
 | `AI_FEATURES` | No | Set to `off` to disable all Groq endpoints while keeping the decoder. Default: on. |
 
 Never prefix these with `VITE_` — they must stay server-only. `.env.local` is git-ignored.

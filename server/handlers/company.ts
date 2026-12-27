@@ -141,8 +141,10 @@ export const companyHandler: ApiHandler = async (req) => {
     const result = await callGroq({
       prompt,
       useWebSearch: true,
-      temperature: 0.2,
-      maxOutputTokens: 1024,
+      temperature: 1,
+      topP: 1,
+      reasoningEffort: "medium",
+      maxOutputTokens: 2048,
       timeoutMs: 25_000,
     });
 
