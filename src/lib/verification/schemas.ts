@@ -144,6 +144,70 @@ export const LiveEvidenceItemSchema = z.object({
 });
 export type LiveEvidenceItem = z.infer<typeof LiveEvidenceItemSchema>;
 
+export const EvidenceStatusLabelSchema = z.enum([
+  "OFFICIAL VERIFIED",
+  "CORROBORATED",
+  "PARTIALLY VERIFIED",
+  "CONFLICT",
+  "UNVERIFIED",
+  "NOT FOUND",
+]);
+export type EvidenceStatusLabel = z.infer<typeof EvidenceStatusLabelSchema>;
+
+export const CompanyDetailsSchema = z.object({
+  category: z.string().nullable(),
+  subcategory: z.string().nullable(),
+  class: z.string().nullable(),
+  roc: z.string().nullable(),
+  registrationNumber: z.string().nullable(),
+  incorporationDate: z.string().nullable(),
+  status: z.string().nullable(),
+  authorizedCapital: z.string().nullable(),
+  paidUpCapital: z.string().nullable(),
+  registeredAddress: z.string().nullable(),
+  state: z.string().nullable(),
+  pinCode: z.string().nullable(),
+  listingStatus: z.string().nullable(),
+  lastFilingInfo: z.string().nullable(),
+  directors: z.array(z.string()),
+  designatedPartners: z.array(z.string()),
+});
+export type CompanyDetails = z.infer<typeof CompanyDetailsSchema>;
+
+export const FieldEvidenceSchema = z.object({
+  field: z.string(),
+  value: z.string(),
+  sourceTitle: z.string(),
+  sourceUrl: z.string(),
+  sourceType: z.string(),
+  evidenceStatus: z.string(),
+});
+export type FieldEvidence = z.infer<typeof FieldEvidenceSchema>;
+
+export const AnalysisSourceSchema = z.object({
+  title: z.string(),
+  url: z.string(),
+  relevance: z.string(),
+  sourceType: z.string(),
+});
+export type AnalysisSource = z.infer<typeof AnalysisSourceSchema>;
+
+export const GroqCompanyAnalysisSchema = z.object({
+  identifier: z.string(),
+  identifierType: z.enum(["CIN", "LLPIN"]),
+  formatValid: z.boolean(),
+  entityFound: z.boolean(),
+  registeredName: z.string().nullable(),
+  companyDetails: CompanyDetailsSchema,
+  evidenceStatus: EvidenceStatusLabelSchema,
+  summary: z.string().nullable(),
+  conflicts: z.array(z.string()),
+  missingFields: z.array(z.string()),
+  fieldEvidence: z.array(FieldEvidenceSchema),
+  sources: z.array(AnalysisSourceSchema),
+});
+export type GroqCompanyAnalysis = z.infer<typeof GroqCompanyAnalysisSchema>;
+
 export const LiveVerificationResultSchema = z.object({
   input: z.string(),
   identifier: z.string(),
@@ -163,6 +227,7 @@ export const LiveVerificationResultSchema = z.object({
   independentSourceCount: z.number().int().min(0),
   authoritativeSourceCount: z.number().int().min(0),
   evidence: z.array(LiveEvidenceItemSchema),
+  analysis: GroqCompanyAnalysisSchema.nullable().optional(),
   checkedAt: z.string(),
   mode: z.enum(["live-web", "api-route"]),
 });

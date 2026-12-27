@@ -287,13 +287,59 @@ describe("Tavily-first live web verification", () => {
               {
                 message: {
                   content: JSON.stringify({
-                    entityName: "FABRICATED WRONG CORP",
-                    entityType: "Company",
-                    incorporationDate: "99 December 1900",
-                    registeredLocation: "Bengaluru, Karnataka",
-                    legalStatus: "Active",
+                    identifier: "AAB-1234",
+                    identifierType: "LLPIN",
+                    formatValid: true,
+                    entityFound: true,
+                    registeredName: "FABRICATED WRONG CORP",
+                    companyDetails: {
+                      category: "Company limited by shares",
+                      subcategory: "Non-govt company",
+                      class: "Private",
+                      roc: "ROC Bangalore",
+                      registrationNumber: "AAB-1234",
+                      incorporationDate: "99 December 1900",
+                      status: "Active",
+                      authorizedCapital: "INR 999 crore",
+                      paidUpCapital: "INR 100 crore",
+                      registeredAddress: "Bengaluru, Karnataka",
+                      state: "Karnataka",
+                      pinCode: "560001",
+                      listingStatus: "Unlisted",
+                      lastFilingInfo: "FY2025",
+                      directors: ["Fake Director"],
+                      designatedPartners: ["Fake Partner Not In Text"],
+                    },
+                    evidenceStatus: "OFFICIAL VERIFIED",
                     summary: "Struck-off LLP matched across two independent secondary registries.",
-                    discrepancyNote: null,
+                    conflicts: [],
+                    missingFields: [],
+                    fieldEvidence: [
+                      {
+                        field: "Legal status",
+                        value: "Struck Off",
+                        sourceTitle: "ZaubaCorp",
+                        sourceUrl: "https://www.zaubacorp.com/llp/ARTIMAN-ACM-SYSTEMS-LLP/AAB-1234",
+                        sourceType: "secondary-registry",
+                        evidenceStatus: "CORROBORATED",
+                      },
+                      {
+                        field: "Fake field",
+                        value: "Invented",
+                        sourceTitle: "Fake Site",
+                        sourceUrl: "https://invented.example/fake",
+                        sourceType: "other",
+                        evidenceStatus: "UNVERIFIED",
+                      },
+                    ],
+                    sources: [
+                      {
+                        title: "ZaubaCorp",
+                        url: "https://www.zaubacorp.com/llp/ARTIMAN-ACM-SYSTEMS-LLP/AAB-1234",
+                        relevance: "Exact LLPIN match",
+                        sourceType: "secondary-registry",
+                      },
+                    ],
                   }),
                 },
               },
@@ -320,5 +366,16 @@ describe("Tavily-first live web verification", () => {
     expect(res.incorporationDate).toBe("17 September 2012"); // Groq fake date blocked!
     expect(res.verificationStatus).toBe("INACTIVE"); // Struck Off from corroborated registries!
     expect(res.summary).toContain("two independent secondary registries");
+    expect(res.analysis).toBeTruthy();
+    // Groq could NOT claim OFFICIAL VERIFIED without an authoritative .gov.in source!
+    expect(res.analysis?.evidenceStatus).toBe("CORROBORATED");
+    // CIN-only fields cleared on LLPIN result!
+    expect(res.analysis?.companyDetails.authorizedCapital).toBeNull();
+    expect(res.analysis?.companyDetails.category).toBeNull();
+    expect(res.analysis?.companyDetails.directors).toEqual([]);
+    // Invented partner & fake URL dropped!
+    expect(res.analysis?.companyDetails.designatedPartners).toEqual([]);
+    expect(res.analysis?.fieldEvidence).toHaveLength(1);
+    expect(res.analysis?.fieldEvidence[0].sourceUrl).toContain("zaubacorp.com");
   });
 });

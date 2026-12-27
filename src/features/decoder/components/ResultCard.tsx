@@ -491,7 +491,7 @@ export function ResultCard({ result, autoLookup = false, initialLookup }: Result
                     Live Web Verification ({liveVerification.queriesRun.length} exact queries · {liveVerification.independentSourceCount} independent source{liveVerification.independentSourceCount === 1 ? "" : "s"})
                   </p>
                   <p className="break-words font-display text-2xl leading-tight tracking-wide">
-                    {liveVerification.entityName ?? "Format valid. Registered entity name could not be verified."}
+                    {liveVerification.entityName ?? "Format valid — registered entity could not be verified from available sources."}
                   </p>
                 </div>
               </div>
@@ -536,6 +536,111 @@ export function ResultCard({ result, autoLookup = false, initialLookup }: Result
             {liveVerification.discrepancyNote && (
               <div className="mt-2 border-2 border-ink bg-cosmic-orange/25 p-2 font-body text-xs">
                 <strong>Discrepancy:</strong> {liveVerification.discrepancyNote}
+              </div>
+            )}
+
+            {liveVerification.analysis && (
+              <div className="mt-3 space-y-3 border-t-2 border-dashed border-ink/40 pt-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="font-body text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">
+                    Structured Company Analysis ({liveVerification.analysis.identifierType})
+                  </p>
+                  <span className="border border-ink bg-background px-2 py-0.5 font-body text-[10px] font-extrabold uppercase tracking-wide">
+                    {liveVerification.analysis.evidenceStatus}
+                  </span>
+                </div>
+
+                {(() => {
+                  const d = liveVerification.analysis!.companyDetails;
+                  const isCin = liveVerification.analysis!.identifierType === "CIN";
+                  const entries: Array<[string, string | null]> = isCin
+                    ? [
+                        ["Category", d.category],
+                        ["Subcategory", d.subcategory],
+                        ["Class", d.class],
+                        ["ROC", d.roc],
+                        ["Registration no.", d.registrationNumber],
+                        ["Authorized capital", d.authorizedCapital],
+                        ["Paid-up capital", d.paidUpCapital],
+                        ["Listing status", d.listingStatus],
+                        ["State", d.state],
+                        ["PIN code", d.pinCode],
+                        ["Last filing", d.lastFilingInfo],
+                      ]
+                    : [
+                        ["ROC", d.roc],
+                        ["Registration no.", d.registrationNumber],
+                        ["State", d.state],
+                        ["PIN code", d.pinCode],
+                      ];
+                  const populated = entries.filter(([, val]) => Boolean(val));
+                  if (populated.length === 0) return null;
+                  return (
+                    <dl className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                      {populated.map(([label, val]) => (
+                        <div key={label} className="border border-ink/40 bg-background px-2.5 py-1.5">
+                          <dt className="font-body text-[10px] font-bold uppercase tracking-wider text-muted-foreground">{label}</dt>
+                          <dd className="break-words font-body text-xs font-semibold">{val}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  );
+                })()}
+
+                {liveVerification.analysis.companyDetails.directors.length > 0 && (
+                  <div className="border border-ink/40 bg-background px-2.5 py-2 font-body text-xs">
+                    <span className="font-bold uppercase tracking-wide text-muted-foreground">Directors / Key Management: </span>
+                    <span className="font-semibold">{liveVerification.analysis.companyDetails.directors.join(", ")}</span>
+                  </div>
+                )}
+
+                {liveVerification.analysis.companyDetails.designatedPartners.length > 0 && (
+                  <div className="border border-ink/40 bg-background px-2.5 py-2 font-body text-xs">
+                    <span className="font-bold uppercase tracking-wide text-muted-foreground">Designated Partners: </span>
+                    <span className="font-semibold">{liveVerification.analysis.companyDetails.designatedPartners.join(", ")}</span>
+                  </div>
+                )}
+
+                {liveVerification.analysis.conflicts.length > 0 && (
+                  <div className="border-2 border-ink bg-cosmic-orange/25 p-2 font-body text-xs">
+                    <p className="font-extrabold">Source conflicts detected:</p>
+                    <ul className="mt-1 list-disc space-y-0.5 pl-4">
+                      {liveVerification.analysis.conflicts.map((conflict, idx) => (
+                        <li key={`${conflict}-${idx}`}>{conflict}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {liveVerification.analysis.fieldEvidence.length > 0 && (
+                  <div className="space-y-1">
+                    <p className="font-body text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">
+                      Per-field source citations ({liveVerification.analysis.fieldEvidence.length})
+                    </p>
+                    <div className="grid gap-1.5 sm:grid-cols-2">
+                      {liveVerification.analysis.fieldEvidence.map((fe, idx) => (
+                        <div key={`${fe.field}-${idx}`} className="border border-ink/30 bg-background px-2 py-1.5 font-body text-[11px]">
+                          <span className="font-bold">{fe.field}:</span> {fe.value}{" "}
+                          <a
+                            href={fe.sourceUrl}
+                            target="_blank"
+                            rel="noreferrer noopener"
+                            className="inline-flex items-center gap-0.5 font-semibold underline underline-offset-2"
+                          >
+                            [{fe.sourceTitle || fe.sourceType}]
+                            <ExternalLink className="h-2.5 w-2.5" aria-hidden="true" />
+                          </a>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {liveVerification.analysis.missingFields.length > 0 && (
+                  <p className="font-body text-[11px] text-muted-foreground">
+                    <strong>Missing from retrieved sources:</strong> {liveVerification.analysis.missingFields.join(", ")}
+                  </p>
+                )}
               </div>
             )}
 
