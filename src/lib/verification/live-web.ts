@@ -32,7 +32,17 @@ const SECONDARY_REGISTRY_HOST_RE =
   /(?:^|\.)(?:zaubacorp\.com|tofler\.in|instafinancials\.com|thecompanycheck\.com|indiafilings\.com|cleartax\.in|falconebiz\.com|quickcompany\.in|corpx\.in|allindiaitr\.com|companydetails\.in|vakilsearch\.com|corpseed\.com|masterdata\.in|insiderbiz\.in|easyleadz\.com|tracxn\.com|economictimes\.indiatimes\.com|business-standard\.com|livemint\.com|bseindia\.com|nseindia\.com|screener\.in)$/i;
 
 const ENTITY_SUFFIX_RE =
-  /([A-Z0-9][A-Za-z0-9&.,'’()\- ]{1,95}?\b(?:OPC Private Limited|Private Limited|Pvt\.?\s*Ltd\.?|Limited Liability Partnership|Limited|Ltd\.?|LLP|Foundation|Corporation|Corp\.?))/gi;
+  /(?<![A-Za-z0-9])([A-Z0-9][A-Za-z0-9&.,'’()\- ]{1,90}?\b(?:OPC\s+Private\s+Limited|Private\s+Limited|Pvt\.?\s*Ltd\.?|Limited\s+Liability\s+Partnership|Limited|Ltd\.?|LLP|Foundation|Corporation|Corp\.?))(?![A-Za-z])/gi;
+
+const ANY_CIN_RE = /\b[LU]\d{5}[A-Z]{2}\d{4}[A-Z]{3}\d{6}\b/gi;
+const ANY_LLPIN_RE = /\b[A-Z]{3}-\d{4}\b/gi;
+
+/** Insert whitespace between glued entity suffixes and CIN/LLPIN labels (e.g. "LLPLLPIN:" -> "LLP LLPIN:"). */
+export function normalizeGluedLabels(text: string): string {
+  return text
+    .replace(/\b([A-Za-z0-9]+?)(LLP|Limited|Ltd|Private Limited)(LLPIN|CIN)(?=\s*[:\-]|\s+[A-Z0-9]|$)/gi, "$1$2 $3")
+    .replace(/\b(LLP|LIMITED|LTD)(LLPIN|CIN)\b/gi, "$1 $2");
+}
 
 const INCORPORATION_DATE_RE =
   /(?:date of incorporation|incorporated(?:\s+on)?|incorporation\s*date|registered\s+on)\s*[:\-]?\s*(\d{1,2}\s+(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+\d{4}|\d{4}-\d{2}-\d{2}|\d{1,2}[\/\-]\d{1,2}[\/\-]\d{4})/i;
@@ -120,9 +130,45 @@ const TRAILING_FIELD_LABEL_RE =
 const WEBSITE_TITLE_NOISE_RE =
   /\s*(?:[–—\-:|]+)\s*(?:company\s+(?:overview|details|profile|information|master\s+data|history|status|update)|llp\s+(?:overview|details|profile|information|master\s+data|status)|cin\b|llpin\b|update\s+with\s+mca|mca\s+login|overview\b|share\s+price|stock\s+price|zaubacorp|tofler|instafinancials|indiafilings|cleartax|falconebiz|thecompanycheck|quickcompany|financials|annual\s+report|directors|struck\s+off|active\s+status|registered\s+office).*$/i;
 
-/** Exported for unit testing: strip appended CIN/LLPIN, website titles, and reject addresses. */
+const CONTEXTUAL_ID_PHRASE_RE =
+  /\s+(?:having|bearing|holding|with|under)\s+(?:the\s+)?(?:cin|llpin|corporate\s+identity\s+number|llp\s+identification\s+number)(?:\s+(?:no\.?|number))?(?:\s*[:\-]?\s*(?:[LU]\d{5}[A-Z]{2}\d{4}[A-Z]{3}\d{6}|[A-Z]{3}-?\d{4}))?.*$/i;
+
+const GENERIC_NON_ENTITY_PROSE_RE =
+  /\b(?:do\s+not\s+receive|does\s+not\s+receive|receive\s+an?\s+(?:llp|llpin|cin)|is\s+incorporated|are\s+incorporated|allotted\s+by|assigns\s+a|unique\s+llp|separate\s+legal\s+entity|it\s+is\s+an?\s+(?:llp|company)|every\s+llp|this\s+is\s+an?\s+(?:llp|company)|what\s+is\s+an?\s+(?:llp|cin|llpin)|how\s+to\s+check|difference\s+between|unlike\s+a\s+(?:company|llp)|no\s+cin\b|mca\s+assigns|by\s+the\s+registrar|to\s+every\s+llp|for\s+every\s+llp|registered\s+address|red\s+address|registered\s+office|summary\s*&\s*practitioner|practitioner\s+overview|company\s+overview|update\s+with\s+mca|mca\s+login|is\s+currently\s+(?:active|inactive|struck)|registered\s+in\s+[a-z]+\s+and|for\s+more\s+info|click\s+here|read\s+more)\b/i;
+
+const STANDALONE_NON_ENTITY_RE =
+  /^(?:india|indian|company|private limited|limited|llp|the llp|an? llp|every llp|unique llp|the company|a company|limited liability partnership|ministry of corporate affairs|zaubacorp|tofler|instafinancials|indiafilings|cleartax|quickcompany|thecompanycheck|falconebiz|company overview|mca master data|registered office|bse ltd\.?|nse ltd\.?)$/i;
+
+/** Deterministic check rejecting prose, legal definitions, addresses, broken tokens, and codes. */
+export function isPlausibleLegalEntityName(name: string): boolean {
+  const trimmed = name.trim();
+  if (trimmed.length < 4 || trimmed.length > 110) return false;
+  if (/^https?:\/\//i.test(trimmed)) return false;
+  // Reject addresses & multi-comma lines.
+  if (ADDRESS_MARKER_RE.test(trimmed)) return false;
+  if ((trimmed.match(/,/g) ?? []).length >= 2) return false;
+  if (/^\d/.test(trimmed) && /\b(no|plot|road|street|floor|block|sector)\b/i.test(trimmed)) return false;
+  // Reject broken numeric/code sentence fragments ("2021. TO,. BSE LTD", "1ZC, registered in Gujarat...").
+  if (/^\d{4}[.,]\s*[A-Za-z]{1,4}[.,]/i.test(trimmed)) return false;
+  if (/^[0-9][A-Z0-9]{1,3},\s+[a-z]/.test(trimmed)) return false;
+  // Reject truncated lowercase leading words ("ber allotted...", "red address...").
+  if (/^(?:ber|red|ing|tion|ment)\s+[a-z]/i.test(trimmed)) return false;
+  // Reject multi-sentence text (preserving common abbreviations like Pvt., Ltd., Co., Inc., Corp., Dr., St., No.).
+  if (/(?<!\b(?:pvt|ltd|co|st|dr|mr|mrs|ms|no|inc|corp|m\/s))[.?!]\s+[A-Za-z]/i.test(trimmed)) return false;
+  // Reject generic legal explanations, definitions, and website chrome.
+  if (GENERIC_NON_ENTITY_PROSE_RE.test(trimmed)) return false;
+  if (STANDALONE_NON_ENTITY_RE.test(trimmed)) return false;
+  // Reject bare "About <company>" lead-ins left over from truncated sentences.
+  if (/^about\s+/i.test(trimmed)) return false;
+  // Reject table separators / pure codes / punctuation-heavy noise.
+  if (/---|^\||\|$/.test(trimmed)) return false;
+  if (!/[A-Za-z]{2}/.test(trimmed)) return false;
+  return true;
+}
+
+/** Exported for unit testing: strip contextual ID phrases, appended CIN/LLPIN, website titles, and reject non-entities. */
 export function cleanEntityName(raw: string, normalizedId: string): string | null {
-  let name = raw
+  let name = normalizeGluedLabels(raw)
     // Strip leading page / registry / label prefixes.
     .replace(/^(?:about|overview of|profile of|company name|llp name|registered name|legal name|company details(?: for)?|details (?:of|for)|llp details(?: for)?|welcome to|search results for)\s*[:\-]?\s*/i, "")
     .replace(/^(?:zaubacorp|tofler|instafinancials|cleartax|indiafilings|falconebiz|thecompanycheck|quickcompany|companydetails|allindiaitr|mca)\s*[|\-–—:]\s*/i, "")
@@ -130,11 +176,14 @@ export function cleanEntityName(raw: string, normalizedId: string): string | nul
     .replace(/^[LU]\d{5}[A-Z]{2}\d{4}[A-Z]{3}\d{6}\s*[|\-–—:,]*\s*/i, "")
     .replace(/^[A-Z]{3}-?\d{4}\s*[|\-–—:,]*\s*/i, "")
     .replace(/^(?:is|was|are|the|a|an|for|of)\s+/i, "")
-    // Strip trailing pipe / website titles / labeled metadata / appended CIN or LLPIN!
+    // Strip trailing pipe / bullet / website titles / labeled metadata.
     .replace(/\s*[|•·]\s*.*$/, "")
     .replace(TRAILING_FIELD_LABEL_RE, "")
     .replace(WEBSITE_TITLE_NOISE_RE, "")
-    .replace(/\s*\(?\s*(?:cin|llpin)\s*[:\-]?\s*[A-Z0-9\-]+\s*\)?.*$/i, "")
+    // Strip COMPLETE contextual phrases introducing the identifier BEFORE bare CIN/LLPIN stripping!
+    // Preserves "HAVING" when it is genuinely part of a legal name without CIN/LLPIN.
+    .replace(CONTEXTUAL_ID_PHRASE_RE, "")
+    .replace(/\s*\(?\s*(?:cin|llpin)\s*[:\-]?\s*[A-Z0-9\-]*\s*\)?.*$/i, "")
     .replace(/\s*[–—\-:,(\s]*\b[LU]\d{5}[A-Z]{2}\d{4}[A-Z]{3}\d{6}\b\s*\)?.*$/i, "")
     .replace(/\s*[–—\-:,(\s]*\b[A-Z]{3}-?\d{4}\b\s*\)?.*$/i, "")
     .replace(/\s+/g, " ")
@@ -151,24 +200,14 @@ export function cleanEntityName(raw: string, normalizedId: string): string | nul
   // Final cleanup of stray trailing separators.
   name = name.replace(/^[\s\-–—:|,.;'"`()]+|[\s\-–—:|,.;'"`()]+$/g, "").trim();
 
-  if (name.length < 4 || name.length > 110) return null;
-  if (/^https?:\/\//i.test(name)) return null;
-  // Reject addresses masquerading as company names!
-  if (ADDRESS_MARKER_RE.test(name)) return null;
-  if ((name.match(/,/g) ?? []).length >= 2) return null; // addresses have multiple commas
-  if (/^\d/.test(name) && /\b(no|plot|road|street|floor|block|sector)\b/i.test(name)) return null;
-  // Reject generic site/label names.
-  if (/^(?:india|indian|company|private limited|limited|llp|limited liability partnership|ministry of corporate affairs|zaubacorp|tofler|instafinancials|indiafilings|cleartax|quickcompany|thecompanycheck|falconebiz|company overview|mca master data|registered office)$/i.test(name)) {
-    return null;
-  }
-  // Must contain at least two consecutive letters (not purely codes/numbers).
-  if (!/[A-Za-z]{2}/.test(name)) return null;
+  if (!isPlausibleLegalEntityName(name)) return null;
   return name;
 }
 
 /** Exported for unit testing: normalize entity names before comparing for conflicts. */
 export function normalizeNameKey(name: string, normalizedId = ""): string {
-  let cleaned = name
+  let cleaned = normalizeGluedLabels(name)
+    .replace(CONTEXTUAL_ID_PHRASE_RE, " ")
     .replace(/\s*\(?\s*(?:cin|llpin)\s*[:\-]?\s*[A-Z0-9\-]+\s*\)?/gi, " ")
     .replace(/\b[LU]\d{5}[A-Z]{2}\d{4}[A-Z]{3}\d{6}\b/gi, " ")
     .replace(/\b[A-Z]{3}-\d{4}\b/gi, " ");
@@ -215,15 +254,91 @@ function extractNameFromUrlSlug(url: string, normalizedId: string): string | nul
   return null;
 }
 
+function countDistinctIdentifiers(text: string): number {
+  const ids = new Set<string>();
+  ANY_CIN_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = ANY_CIN_RE.exec(text)) !== null) ids.add(m[0].toUpperCase());
+  ANY_LLPIN_RE.lastIndex = 0;
+  while ((m = ANY_LLPIN_RE.exec(text)) !== null) ids.add(m[0].toUpperCase().replace("-", ""));
+  return ids.size;
+}
+
+/** Detect multi-company bulk data pages / pipe-delimited MCA master tables. */
+export function isBulkMultiRecordText(text: string): boolean {
+  const pipeCount = (text.match(/\|/g) ?? []).length;
+  if (pipeCount >= 6 && /\|\s*-{2,}/.test(text)) return true;
+  if (pipeCount >= 6 && countDistinctIdentifiers(text) >= 2) return true;
+  if (countDistinctIdentifiers(text) >= 3 && pipeCount >= 3) return true;
+  return false;
+}
+
+/**
+ * Record-aware extraction for pipe-delimited MCA bulk data rows such as:
+ *   |1906|L45300GJ1995PLC027912|ISHAAN INFRASTRUCTURE AND SHELTERS LIMITED|
+ * Never reads adjacent rows! If the exact row cannot be reconstructed cleanly,
+ * marks the source ambiguous instead of returning a neighbor's name.
+ */
+export function extractFromPipeDelimitedRecord(
+  content: string,
+  idRegex: RegExp,
+  normalizedId: string,
+): { entityName: string | null; ambiguousBulkData: boolean } {
+  const isBulk = isBulkMultiRecordText(content);
+  if (!isBulk) return { entityName: null, ambiguousBulkData: false };
+
+  // Split markdown/text table rows on newlines or `| |` boundaries.
+  const rows = content.split(/\r?\n|\|\s+\|/).map((r) => r.trim()).filter(Boolean);
+
+  for (const row of rows) {
+    if (!idRegex.test(row)) continue;
+    // Skip separator rows or rows that clearly truncated mid-record.
+    const cells = row
+      .split("|")
+      .map((c) => c.trim())
+      .filter((c) => c.length > 0 && !/^-+$/.test(c));
+    const idIdx = cells.findIndex((c) => {
+      const compact = c.toUpperCase().replace(/[\s\-]+/g, "");
+      return compact === normalizedId;
+    });
+    if (idIdx < 0) continue;
+
+    // Look ONLY at cells immediately adjacent to the exact CIN/LLPIN cell in this SAME row.
+    const candidateCells = [cells[idIdx + 1], cells[idIdx - 1]].filter((c): c is string => Boolean(c));
+    for (const cell of candidateCells) {
+      // Must NOT contain another CIN/LLPIN or truncation marker.
+      if (/(?:\.\.\.|…)\s*$/.test(cell)) continue;
+      if (/^\d+$/.test(cell)) continue; // serial number cell
+      if (countDistinctIdentifiers(cell) > 0) continue;
+      const cleaned = cleanEntityName(cell, normalizedId);
+      if (cleaned) return { entityName: cleaned, ambiguousBulkData: false };
+    }
+  }
+
+  return { entityName: null, ambiguousBulkData: true };
+}
+
 function extractEntityNameNearIdentifier(
   title: string,
   content: string,
   url: string,
   idRegex: RegExp,
   normalizedId: string,
-): string | null {
+  displayId: string,
+): { entityName: string | null; ambiguousBulkData: boolean } {
+  const normTitle = normalizeGluedLabels(title);
+  const normContent = normalizeGluedLabels(content);
+
+  // -1. RECORD-AWARE BULK DATA CHECK:
+  // If this page is a pipe-delimited multi-company MCA table, ONLY accept the name
+  // from the exact complete row containing normalizedId. NEVER fall through to
+  // proximity windows that grab neighboring companies like Hercules Hoists Limited!
+  if (isBulkMultiRecordText(normContent)) {
+    return extractFromPipeDelimitedRecord(normContent, idRegex, normalizedId);
+  }
+
   // 0. Explicit labeled field in page text (highest accuracy: "Company name: INFOSYS LIMITED").
-  const labeledMatch = content.match(
+  const labeledMatch = normContent.match(
     /(?:company\s+name|registered\s+name|legal\s+name|llp\s+name|name\s+of\s+(?:the\s+)?(?:company|llp))\s*[:\-]\s*([^\r\n|;•·]{4,120})/i,
   );
   if (labeledMatch) {
@@ -233,54 +348,74 @@ function extractEntityNameNearIdentifier(
       .replace(/\s*(?<!\b(?:pvt|ltd|co|st|dr|mr|mrs|ms|no|inc|corp))\.\s+[A-Z].*$/i, "")
       .trim();
     const cleaned = cleanEntityName(rawCandidate, normalizedId);
-    if (cleaned) return cleaned;
+    if (cleaned) return { entityName: cleaned, ambiguousBulkData: false };
+  }
+
+  // 0b. Direct entity-name-before-identifier pattern:
+  // e.g. "LUX INDUSTRIES LIMITED HAVING CIN L17309WB1995PLC073053"
+  //      "Apex Logistics LLP LLPIN: AAB-1234"
+  //      "INFOSYS LIMITED - L85110KA1981PLC013115"
+  const escapedNorm = normalizedId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const escapedDisp = displayId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const idAlt = escapedDisp !== escapedNorm ? `(?:${escapedDisp}|${escapedNorm})` : escapedNorm;
+  const directBeforeIdRe = new RegExp(
+    `(?<![A-Za-z0-9])([A-Z0-9][A-Za-z0-9&.,'’()\\- ]{1,90}?\\b(?:OPC\\s+Private\\s+Limited|Private\\s+Limited|Pvt\\.?\\s*Ltd\\.?|Limited\\s+Liability\\s+Partnership|Limited|Ltd\\.?|LLP|Foundation|Corporation|Corp\\.?))\\s*(?:[\\(\\-–—:,]|\\s+(?:having|bearing|holding|with|under)\\s+)?\\s*(?:the\\s+)?(?:(?:cin|llpin)(?:\\s*(?:no\\.?|number))?\\s*[:\\-]?\\s*)?${idAlt}(?![A-Z0-9])`,
+    "i",
+  );
+  const directMatch = `${normTitle}\n${normContent}`.match(directBeforeIdRe);
+  if (directMatch) {
+    const cleaned = cleanEntityName(directMatch[1], normalizedId);
+    if (cleaned) return { entityName: cleaned, ambiguousBulkData: false };
   }
 
   // 1. Title segment(s) when title contains the exact identifier.
-  if (idRegex.test(title)) {
-    for (const seg of title.split(/\s+[|\-–—]\s+/)) {
+  if (idRegex.test(normTitle)) {
+    for (const seg of normTitle.split(/\s+[|\-–—]\s+/)) {
       const cleaned = cleanEntityName(seg, normalizedId);
       if (cleaned && /\b(?:private limited|pvt\.?\s*ltd\.?|limited liability partnership|limited|ltd\.?|llp|foundation|corporation|corp\.?)\b/i.test(cleaned)) {
-        return cleaned;
+        return { entityName: cleaned, ambiguousBulkData: false };
       }
     }
     ENTITY_SUFFIX_RE.lastIndex = 0;
     let m: RegExpExecArray | null;
-    while ((m = ENTITY_SUFFIX_RE.exec(title)) !== null) {
+    while ((m = ENTITY_SUFFIX_RE.exec(normTitle)) !== null) {
       const cleaned = cleanEntityName(m[1], normalizedId);
-      if (cleaned) return cleaned;
+      if (cleaned) return { entityName: cleaned, ambiguousBulkData: false };
     }
   }
 
   // 2. Registry URL slug when the URL itself carries the exact identifier.
   const slugName = extractNameFromUrlSlug(url, normalizedId);
-  if (slugName) return slugName;
+  if (slugName) return { entityName: slugName, ambiguousBulkData: false };
 
-  // 3. Window strictly around the exact identifier inside content (skipping address lines).
-  const cleanContent = content.replace(/\s+/g, " ");
+  // 3. Tight window strictly around the exact identifier inside content.
+  // Reject windows containing OTHER CIN/LLPINs so neighboring records never bleed in!
+  const cleanContent = normContent.replace(/\s+/g, " ");
   const idMatch = idRegex.exec(cleanContent);
   if (idMatch) {
     const windowText = cleanContent.slice(
-      Math.max(0, idMatch.index - 180),
-      Math.min(cleanContent.length, idMatch.index + idMatch[0].length + 220),
+      Math.max(0, idMatch.index - 120),
+      Math.min(cleanContent.length, idMatch.index + idMatch[0].length + 120),
     );
-    ENTITY_SUFFIX_RE.lastIndex = 0;
-    let m: RegExpExecArray | null;
-    while ((m = ENTITY_SUFFIX_RE.exec(windowText)) !== null) {
-      const cleaned = cleanEntityName(m[1], normalizedId);
-      if (cleaned) return cleaned;
+    if (countDistinctIdentifiers(windowText) <= 1) {
+      ENTITY_SUFFIX_RE.lastIndex = 0;
+      let m: RegExpExecArray | null;
+      while ((m = ENTITY_SUFFIX_RE.exec(windowText)) !== null) {
+        const cleaned = cleanEntityName(m[1], normalizedId);
+        if (cleaned) return { entityName: cleaned, ambiguousBulkData: false };
+      }
     }
   }
 
-  // 4. Title entity name when content/URL explicitly matched the exact identifier.
+  // 4. Title entity name when content/URL explicitly matched the exact identifier (and not bulk).
   ENTITY_SUFFIX_RE.lastIndex = 0;
-  const titleMatch = ENTITY_SUFFIX_RE.exec(title);
+  const titleMatch = ENTITY_SUFFIX_RE.exec(normTitle);
   if (titleMatch) {
     const cleaned = cleanEntityName(titleMatch[1], normalizedId);
-    if (cleaned) return cleaned;
+    if (cleaned) return { entityName: cleaned, ambiguousBulkData: false };
   }
 
-  return null;
+  return { entityName: null, ambiguousBulkData: false };
 }
 
 /**
@@ -310,11 +445,18 @@ export function extractEvidenceForIdentifier(
     if (!idRegex.test(combined)) continue;
     seenUrls.add(url);
 
-    const entityName = extractEntityNameNearIdentifier(title, content, url, idRegex, normalizedId);
+    const { entityName, ambiguousBulkData } = extractEntityNameNearIdentifier(
+      title,
+      content,
+      url,
+      idRegex,
+      normalizedId,
+      displayId,
+    );
     const matchingText = extractMatchingSnippet(`${title} — ${content}`, idRegex);
-    const dateMatch = combined.match(INCORPORATION_DATE_RE);
-    const statusMatch = combined.match(STATUS_RE);
-    const locationMatch = combined.match(LOCATION_RE);
+    const dateMatch = ambiguousBulkData ? null : combined.match(INCORPORATION_DATE_RE);
+    const statusMatch = ambiguousBulkData ? null : combined.match(STATUS_RE);
+    const locationMatch = ambiguousBulkData ? null : combined.match(LOCATION_RE);
     const cleanedLocation = locationMatch
       ? locationMatch[1].replace(/^[\s,:\-\/]+|[\s,:\-\/]+$/g, "").replace(/\s+/g, " ").trim()
       : null;
@@ -331,6 +473,7 @@ export function extractEvidenceForIdentifier(
       legalStatus: statusMatch?.[1]?.replace(/\s+/g, " ").trim() ?? null,
       exactMatchingText: matchingText,
       sourceDate: page.publishedDate ?? null,
+      ...(ambiguousBulkData ? { ambiguousBulkData: true } : {}),
     });
   }
 
@@ -459,12 +602,20 @@ export function classifyLiveEvidence(params: {
   }
 
   const independent = pickIndependentEvidence(params.evidence);
-  // Re-clean names defensively in case callers supplied raw pre-built evidence items.
+  // Re-clean names defensively and exclude unlinked ambiguous bulk-data records
+  // from ever participating in identity conflict detection!
   const sanitizedIndependent = independent.map((item) => ({
     ...item,
-    entityName: item.entityName ? cleanEntityName(item.entityName, params.normalizedId) : null,
+    entityName:
+      item.ambiguousBulkData && !item.entityName
+        ? null
+        : item.entityName
+          ? cleanEntityName(item.entityName, params.normalizedId)
+          : null,
   }));
-  const namedIndependent = sanitizedIndependent.filter((item) => Boolean(item.entityName));
+  const namedIndependent = sanitizedIndependent.filter(
+    (item) => Boolean(item.entityName) && !item.ambiguousBulkData,
+  );
   const authoritative = sanitizedIndependent.filter((item) => item.authority === "authoritative");
   const credibleNamed = namedIndependent.filter(
     (item) => item.authority === "authoritative" || item.authority === "secondary-registry",
@@ -508,9 +659,27 @@ export function classifyLiveEvidence(params: {
   if (distinctAddresses.size > 1) {
     fieldDiscrepancies.push("Address discrepancy: retrieved sources list different registered office addresses.");
   }
+  const MONTH_MAP: Record<string, string> = {
+    jan: "01", january: "01", feb: "02", february: "02", mar: "03", march: "03",
+    apr: "04", april: "04", may: "05", jun: "06", june: "06", jul: "07", july: "07",
+    aug: "08", august: "08", sep: "09", sept: "09", september: "09",
+    oct: "10", october: "10", nov: "11", november: "11", dec: "12", december: "12",
+  };
+  const normalizeDateKey = (raw: string): string => {
+    const clean = raw.trim().toLowerCase();
+    const dmyText = clean.match(/^(\d{1,2})\s+([a-z]+)\s+(\d{4})$/);
+    if (dmyText && MONTH_MAP[dmyText[2]]) {
+      return `${dmyText[3]}-${MONTH_MAP[dmyText[2]]}-${dmyText[1].padStart(2, "0")}`;
+    }
+    const iso = clean.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+    if (iso) return `${iso[1]}-${iso[2].padStart(2, "0")}-${iso[3].padStart(2, "0")}`;
+    const dmyNum = clean.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+    if (dmyNum) return `${dmyNum[3]}-${dmyNum[2].padStart(2, "0")}-${dmyNum[1].padStart(2, "0")}`;
+    return clean.replace(/[^a-z0-9]+/g, " ").trim();
+  };
   const distinctDates = new Set(
     sanitizedIndependent
-      .map((i) => i.incorporationDate?.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim())
+      .map((i) => (i.incorporationDate ? normalizeDateKey(i.incorporationDate) : null))
       .filter((v): v is string => Boolean(v)),
   );
   if (distinctDates.size > 1) {
@@ -543,8 +712,10 @@ export function classifyLiveEvidence(params: {
     });
   }
 
-  // Exact identifier found, but NO source explicitly connected an entity name.
+  // Exact identifier found, but NO source explicitly connected a valid entity name.
   if (distinctNames.size === 0) {
+    const allBulkAmbiguous =
+      sanitizedIndependent.length > 0 && sanitizedIndependent.every((item) => Boolean(item.ambiguousBulkData));
     return LiveVerificationResultSchema.parse({
       input: params.input,
       identifier: params.displayId,
@@ -559,7 +730,9 @@ export function classifyLiveEvidence(params: {
       legalStatus: firstNonNull(sanitizedIndependent, (i) => i.legalStatus),
       summary: null,
       discrepancyNote: fieldDiscrepancies.length > 0 ? fieldDiscrepancies.join(" ") : null,
-      message: `Format valid — registered entity name could not be verified. Exact identifier "${params.displayId}" appeared in retrieved source(s), but no legal name was explicitly linked.`,
+      message: allBulkAmbiguous
+        ? `Bulk multi-record source(s) matched "${params.displayId}", but the complete row could not be reconstructed cleanly. Neighboring company names were excluded to prevent false matches.`
+        : `Format valid — registered entity could not be verified from retrieved evidence. Exact identifier "${params.displayId}" appeared in retrieved source(s), but no legal name was explicitly linked.`,
       queriesRun: params.queriesRun,
       independentSourceCount: sanitizedIndependent.length,
       authoritativeSourceCount: authoritative.length,
@@ -799,13 +972,17 @@ function sanitizeAnalysis(
     return trimmed;
   };
 
-  // Never allow Groq to override a deterministic conflict or ungrounded entity name.
+  // Never allow Groq to override a deterministic conflict, leak bulk-data neighbors,
+  // or inject an uncleaned/generic legal-prose entity name.
   const deterministicName = result.entityName;
-  const groqName = groundedString(data.registeredName);
+  const allAmbiguousBulk =
+    result.evidence.length > 0 && result.evidence.every((e) => Boolean(e.ambiguousBulkData) && !e.entityName);
+  const rawGroqName = groundedString(data.registeredName);
+  const cleanedGroqName = rawGroqName ? cleanEntityName(rawGroqName, result.normalizedIdentifier) : null;
   const finalName =
-    result.verificationStatus === "CONFLICT"
+    result.verificationStatus === "CONFLICT" || result.verificationStatus === "INVALID_FORMAT" || allAmbiguousBulk
       ? null
-      : deterministicName ?? groqName;
+      : deterministicName ?? cleanedGroqName;
 
   const d = data.companyDetails;
   const isCin = idType === "CIN";
@@ -871,9 +1048,21 @@ function sanitizeAnalysis(
     evidenceStatus = "UNVERIFIED";
   }
 
+  // Do not let Groq manufacture false name-conflict strings when the deterministic
+  // engine confirmed agreement and no genuine status/field conflicts exist.
+  const hasDeterministicConflict = result.verificationStatus === "CONFLICT" || Boolean(result.discrepancyNote);
+  const groqConflicts = data.conflicts
+    .map((c) => c.trim())
+    .filter((c) => {
+      if (!c || c === result.discrepancyNote) return false;
+      if (!hasDeterministicConflict && /\b(?:name|entity|company)\b.*\bconflict|different\s+(?:entity|company|legal)\s+names?|vs\b/i.test(c)) {
+        return false;
+      }
+      return true;
+    });
   const conflicts = [
     ...(result.discrepancyNote ? [result.discrepancyNote] : []),
-    ...data.conflicts.map((c) => c.trim()).filter((c) => c && c !== result.discrepancyNote),
+    ...groqConflicts,
   ].slice(0, 10);
 
   return {
@@ -1192,17 +1381,22 @@ export async function runLiveWebVerification(
   });
 
   if (config.groqApiKey && classified.evidence.length > 0) {
-    // Send ONLY pages that explicitly matched the exact complete identifier.
-    const matchedUrls = new Set(classified.evidence.map((e) => e.sourceUrl));
-    const matchedPages = Array.from(pageByUrl.values()).filter((p) => matchedUrls.has(p.url));
-    const analysis = await analyzeEvidenceWithGroq(
-      fetchImpl,
-      config.groqApiKey,
-      config.groqModel ?? "openai/gpt-oss-20b",
-      classified,
-      matchedPages,
-      16_000,
+    // Send ONLY pages that explicitly matched the exact complete identifier and are NOT unlinked bulk dumps.
+    const matchedUrls = new Set(
+      classified.evidence.filter((e) => !e.ambiguousBulkData || Boolean(e.entityName)).map((e) => e.sourceUrl),
     );
+    const matchedPages = Array.from(pageByUrl.values()).filter((p) => matchedUrls.has(p.url));
+    const analysis =
+      matchedPages.length > 0
+        ? await analyzeEvidenceWithGroq(
+            fetchImpl,
+            config.groqApiKey,
+            config.groqModel ?? "openai/gpt-oss-20b",
+            classified,
+            matchedPages,
+            16_000,
+          )
+        : null;
     if (analysis) {
       return LiveVerificationResultSchema.parse({
         ...classified,

@@ -5,9 +5,13 @@ import {
   classifySourceAuthority,
   cleanEntityName,
   extractEvidenceForIdentifier,
+  isBulkMultiRecordText,
+  isPlausibleLegalEntityName,
+  normalizeGluedLabels,
   normalizeNameKey,
   runLiveWebVerification,
 } from "../lib/verification/live-web";
+import { fetchCompanyLookupCached, getCachedCompanyLookup } from "../features/decoder/lookup-cache";
 
 describe("Tavily-first live web verification", () => {
   it("builds all 5 exact-identifier queries for LLPIN and CIN", () => {
@@ -526,5 +530,221 @@ describe("Tavily-first live web verification", () => {
     });
     expect(invalid.verificationStatus).toBe("INVALID_FORMAT");
     expect(invalid.entityName).toBeNull();
+  });
+
+  it("PART 13 TEST 2: L17309WB1995PLC073053 LUX INDUSTRIES LIMITED HAVING CIN produces zero false conflict", () => {
+    expect(
+      cleanEntityName(
+        "LUX INDUSTRIES LIMITED HAVING CIN L17309WB1995PLC073053 IS 31 YEARS, 3 MONTHS & 19 DAYS OLD PUBLIC COMPANY",
+        "L17309WB1995PLC073053",
+      ),
+    ).toBe("LUX INDUSTRIES LIMITED");
+    // Must NOT delete HAVING when it is NOT introducing CIN/LLPIN!
+    expect(cleanEntityName("GOOD HAVING SERVICES PRIVATE LIMITED", "U62011KA2025PTC123456")).toBe(
+      "GOOD HAVING SERVICES PRIVATE LIMITED",
+    );
+    expect(normalizeNameKey("LUX INDUSTRIES LIMITED HAVING CIN L17309WB1995PLC073053", "L17309WB1995PLC073053")).toBe(
+      normalizeNameKey("Lux Industries Limited CIN L17309WB1995PLC073053", "L17309WB1995PLC073053"),
+    );
+
+    const extracted = extractEvidenceForIdentifier(
+      [
+        {
+          title: "LUX INDUSTRIES LIMITED - L17309WB1995PLC073053 — Company Overview Update with MCA Login",
+          url: "https://www.instafinancials.com/company/lux-industries-limited/L17309WB1995PLC073053",
+          content:
+            "LUX INDUSTRIES LIMITED is a 31.5 Years old company, incorporated on 21 Jul 1995. The current status of the company is Active.",
+        },
+        {
+          title: "LUX INDUSTRIES LIMITED / L17309WB1995PLC073053",
+          url: "https://www.falconebiz.com/company/LUX-INDUSTRIES-LIMITED-L17309WB1995PLC073053",
+          content:
+            "LUX INDUSTRIES LIMITED HAVING CIN L17309WB1995PLC073053 IS 31 YEARS, 3 MONTHS & 19 DAYS OLD PUBLIC COMPANY at Falcon Ebiz.",
+        },
+        {
+          title: "Lux Industries Limited - 2026 Insights | The Company Check",
+          url: "https://www.thecompanycheck.com/company/lux-industries-limited/L17309WB1995PLC073053",
+          content:
+            "Lux Industries Limited CIN L17309WB1995PLC073053 Incorporated 21 July 1995 ROC Kolkata HQ Kolkata, West Bengal, India Active Listed.",
+        },
+      ],
+      "L17309WB1995PLC073053",
+      "L17309WB1995PLC073053",
+      "CIN",
+    );
+
+    const classified = classifyLiveEvidence({
+      input: "L17309WB1995PLC073053",
+      displayId: "L17309WB1995PLC073053",
+      normalizedId: "L17309WB1995PLC073053",
+      identifierType: "CIN",
+      structurallyValid: true,
+      queriesRun: buildLiveVerificationQueries("L17309WB1995PLC073053", "CIN"),
+      evidence: extracted,
+      hadSearchFailure: false,
+      mode: "live-web",
+    });
+
+    expect(classified.verificationStatus).toBe("CORROBORATED");
+    expect(classified.entityName?.toUpperCase()).toBe("LUX INDUSTRIES LIMITED");
+    expect(classified.discrepancyNote).toBeNull();
+  });
+
+  it("PART 13 TEST 3: L45300GJ1995PLC027912 MCA pipe-delimited bulk dataset isolates exact row and excludes neighbors", () => {
+    const bulkTable =
+      "...962PLC012385|Hercules Hoists Limited| |---|----|---| |1904|L74899DL1988PLC076648|ISF LIMITED| |1905|L23423HR1933PLC000097|Isgec Heavy Engineering Limited| |1906|L45300GJ1995PLC027912|ISHAAN INFRASTRUCTURE AND SHELTERS LIMITED| |1907|L74899DL1995PLC069144|Ishan International Limited| |1908|L24231GJ1992PLC017054|ISHITA DRUGS & INDUSTRIES LTD.|";
+    expect(isBulkMultiRecordText(bulkTable)).toBe(true);
+
+    const extracted = extractEvidenceForIdentifier(
+      [
+        {
+          title: "MCA Listed Companies Master File",
+          url: "https://cdnbbsr.s3waas.gov.in/s3/mca-companies-table",
+          content: bulkTable,
+        },
+      ],
+      "L45300GJ1995PLC027912",
+      "L45300GJ1995PLC027912",
+      "CIN",
+    );
+
+    expect(extracted).toHaveLength(1);
+    expect(extracted[0].entityName).toBe("ISHAAN INFRASTRUCTURE AND SHELTERS LIMITED");
+    expect(extracted[0].ambiguousBulkData).toBeUndefined();
+
+    // Truncated bulk row must be marked ambiguous and NEVER grab Hercules Hoists Limited!
+    const truncated = extractEvidenceForIdentifier(
+      [
+        {
+          title: "MCA Listed Companies Master File",
+          url: "https://cdnbbsr.s3waas.gov.in/s3/mca-truncated",
+          content:
+            "...962PLC012385|Hercules Hoists Limited| |---|----|---| |1906|L45300GJ1995PLC027912|ISHAAN INFRA...",
+        },
+      ],
+      "L45300GJ1995PLC027912",
+      "L45300GJ1995PLC027912",
+      "CIN",
+    );
+    expect(truncated).toHaveLength(1);
+    expect(truncated[0].entityName).toBeNull();
+    expect(truncated[0].ambiguousBulkData).toBe(true);
+
+    const classified = classifyLiveEvidence({
+      input: "L45300GJ1995PLC027912",
+      displayId: "L45300GJ1995PLC027912",
+      normalizedId: "L45300GJ1995PLC027912",
+      identifierType: "CIN",
+      structurallyValid: true,
+      queriesRun: buildLiveVerificationQueries("L45300GJ1995PLC027912", "CIN"),
+      evidence: truncated,
+      hadSearchFailure: false,
+      mode: "live-web",
+    });
+    expect(classified.verificationStatus).toBe("UNVERIFIED");
+    expect(classified.entityName).toBeNull();
+  });
+
+  it("PART 13 TEST 4: AAB-1234 glued LLPLLPIN extracts Apex Logistics LLP and rejects generic LLP explanations", () => {
+    expect(normalizeGluedLabels("Apex Logistics LLPLLPIN: AAB-1234")).toBe("Apex Logistics LLP LLPIN: AAB-1234");
+    expect(isPlausibleLegalEntityName("LLPs do not receive a CIN. They receive an LLP")).toBe(false);
+    expect(isPlausibleLegalEntityName("Separate legal entity The LLP")).toBe(false);
+    expect(isPlausibleLegalEntityName("LLP is incorporated, the MCA assigns a unique LLP")).toBe(false);
+    expect(isPlausibleLegalEntityName("It is an LLP")).toBe(false);
+    expect(isPlausibleLegalEntityName("ber allotted by the Registrar to every LLP")).toBe(false);
+    expect(isPlausibleLegalEntityName("red address is ELECTRONICS CITY, HOSUR ROAD, BANGALORE 560100")).toBe(false);
+    expect(isPlausibleLegalEntityName("2021. TO,. BSE LTD")).toBe(false);
+    expect(isPlausibleLegalEntityName("1ZC, registered in Gujarat and is currently inactive. About ISHAAN INFRASTRUCTURES AND SHELTERS LIMITED")).toBe(false);
+
+    const extracted = extractEvidenceForIdentifier(
+      [
+        {
+          title: "Four Connected Smart Processes for Tax Practices - Taxoryn",
+          url: "https://taxoryn.com/llp/AAB-1234",
+          content:
+            "Apex Logistics LLPLLPIN: AAB-1234 • Incorp: 2019. LLPs do not receive a CIN. They receive an LLPIN allotted by the Registrar to every LLP.",
+        },
+        {
+          title: "What is an LLPIN?",
+          url: "https://blog.example.in/what-is-llpin",
+          content:
+            "Separate legal entity. The LLP is incorporated, the MCA assigns a unique LLP number allotted by the Registrar to every LLP. Example: AAB-1234.",
+        },
+      ],
+      "AAB1234",
+      "AAB-1234",
+      "LLPIN",
+    );
+
+    const classified = classifyLiveEvidence({
+      input: "AAB-1234",
+      displayId: "AAB-1234",
+      normalizedId: "AAB1234",
+      identifierType: "LLPIN",
+      structurallyValid: true,
+      queriesRun: buildLiveVerificationQueries("AAB-1234", "LLPIN"),
+      evidence: extracted,
+      hadSearchFailure: false,
+      mode: "live-web",
+    });
+
+    expect(classified.verificationStatus).toBe("SECONDARY_SOURCE");
+    expect(classified.entityName).toBe("Apex Logistics LLP");
+    expect(classified.discrepancyNote).toBeNull();
+  });
+
+  it("PART 13 TEST 5 & 9: invalid CIN U40300MH2016PLC288938 never searches Tavily, calls Groq, caches, or leaks a company name", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        results: [
+          {
+            title: "TOFLER PHARMACEUTICALS PRIVATE LIMITED",
+            url: "https://www.tofler.in/fake/U40300MH2016PLC288938",
+            content: "Company name: TOFLER PHARMACEUTICALS PRIVATE LIMITED CIN U40300MH2016PLC288938",
+          },
+        ],
+      }),
+    });
+
+    const liveRes = await runLiveWebVerification("U40300MH2016PLC288938", {
+      tavilyApiKey: "tvly-test",
+      groqApiKey: "gsk-test",
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+    expect(liveRes.verificationStatus).toBe("INVALID_FORMAT");
+    expect(liveRes.entityName).toBeNull();
+    expect(liveRes.evidence).toEqual([]);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    const cachedRes = await fetchCompanyLookupCached("U40300MH2016PLC288938");
+    expect(cachedRes.identity.name).toBeNull();
+    expect(cachedRes.sources).toEqual([]);
+    expect(cachedRes.notice).toMatch(/failed validation/i);
+    expect(getCachedCompanyLookup("U40300MH2016PLC288938")).toBeUndefined();
+  });
+
+  it("PART 13 TEST 8: similar company names with different CINs are never merged", () => {
+    const extracted = extractEvidenceForIdentifier(
+      [
+        {
+          title: "ACME SOLUTIONS PRIVATE LIMITED - U62011KA2024PTC111111 | ZaubaCorp",
+          url: "https://www.zaubacorp.com/company/ACME-SOLUTIONS-PRIVATE-LIMITED/U62011KA2024PTC111111",
+          content: "ACME SOLUTIONS PRIVATE LIMITED CIN U62011KA2024PTC111111 Status: Active.",
+        },
+        {
+          title: "ACME SOLUTIONS PRIVATE LIMITED - U62011KA2024PTC222222 | Tofler",
+          url: "https://www.tofler.in/acme-solutions/company/U62011KA2024PTC222222",
+          content: "ACME SOLUTIONS PRIVATE LIMITED CIN U62011KA2024PTC222222 Status: Struck Off.",
+        },
+      ],
+      "U62011KA2024PTC111111",
+      "U62011KA2024PTC111111",
+      "CIN",
+    );
+
+    expect(extracted).toHaveLength(1);
+    expect(extracted[0].sourceUrl).toContain("111111");
+    expect(extracted[0].legalStatus).toBe("Active");
   });
 });

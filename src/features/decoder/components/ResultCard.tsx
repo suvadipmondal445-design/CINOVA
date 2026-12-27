@@ -211,6 +211,20 @@ function LlpinBreakdownView({ result }: { result: DecodedIdentifier }) {
   );
 }
 
+function lookupMatchesIdentifier(data: CompanyResponse | undefined, normalized: string): data is CompanyResponse {
+  if (!data) return false;
+  if (data.liveVerification?.verificationStatus === "INVALID_FORMAT") return false;
+  const expectedNoSep = normalized.toUpperCase().replace(/[\s\-]+/g, "");
+  if (data.liveVerification) {
+    return data.liveVerification.normalizedIdentifier.toUpperCase().replace(/[\s\-]+/g, "") === expectedNoSep;
+  }
+  const idCin = data.identity.cin?.toUpperCase().replace(/[\s\-]+/g, "");
+  const idLlpin = data.identity.llpin?.toUpperCase().replace(/[\s\-]+/g, "");
+  if (idCin && idCin !== expectedNoSep) return false;
+  if (idLlpin && idLlpin !== expectedNoSep) return false;
+  return true;
+}
+
 export function ResultCard({ result, autoLookup = false, initialLookup }: ResultCardProps) {
   const { index: registryIndex, metadata: registryMeta } = useRegistry();
   const verification = useMemo(
@@ -218,39 +232,63 @@ export function ResultCard({ result, autoLookup = false, initialLookup }: Result
     [result.input, registryIndex, registryMeta],
   );
   const typeLabel = verification.identifierType === "UNKNOWN" ? "UNRECOGNISED" : verification.identifierType;
-  const canLookup = result.valid && (result.type === "CIN" || result.type === "LLPIN");
+  const canLookup = result.valid && verification.structurallyValid && (result.type === "CIN" || result.type === "LLPIN");
 
   const [lookup, setLookup] = useState<LookupState>(() => {
-    if (initialLookup) return { status: "done", data: initialLookup };
-    const cached = canLookup ? getCachedCompanyLookup(result.normalized) : undefined;
-    return cached ? { status: "done", data: cached } : { status: "idle" };
+    if (!canLookup) return { status: "idle" };
+    if (lookupMatchesIdentifier(initialLookup, result.normalized)) {
+      return { status: "done", data: initialLookup };
+    }
+    const cached = getCachedCompanyLookup(result.normalized);
+    return lookupMatchesIdentifier(cached, result.normalized)
+      ? { status: "done", data: cached }
+      : { status: "idle" };
   });
   const abortRef = useRef(false);
   const autoTriggeredRef = useRef(false);
+  const reqIdRef = useRef(0);
 
   useEffect(() => {
-    if (initialLookup) {
-      setLookup({ status: "done", data: initialLookup });
+    reqIdRef.current += 1;
+    autoTriggeredRef.current = false;
+    if (!canLookup) {
+      setLookup({ status: "idle" });
+      return;
     }
-  }, [initialLookup]);
+    if (lookupMatchesIdentifier(initialLookup, result.normalized)) {
+      setLookup({ status: "done", data: initialLookup });
+      return;
+    }
+    const cached = getCachedCompanyLookup(result.normalized);
+    if (lookupMatchesIdentifier(cached, result.normalized)) {
+      setLookup({ status: "done", data: cached });
+    } else {
+      setLookup({ status: "idle" });
+    }
+  }, [canLookup, initialLookup, result.normalized]);
 
   const runLookup = useCallback(async (force = false) => {
     if (!canLookup) return;
     if (!force) {
       const cached = getCachedCompanyLookup(result.normalized);
-      if (cached) {
+      if (lookupMatchesIdentifier(cached, result.normalized)) {
         setLookup({ status: "done", data: cached });
         return;
       }
     }
+    const reqId = ++reqIdRef.current;
     setLookup({ status: "loading" });
 
     try {
       const data = await fetchCompanyLookupCached(result.normalized, force);
-      if (abortRef.current) return;
+      if (abortRef.current || reqIdRef.current !== reqId) return;
+      if (!lookupMatchesIdentifier(data, result.normalized)) {
+        setLookup({ status: "idle" });
+        return;
+      }
       setLookup({ status: "done", data });
     } catch (caught) {
-      if (abortRef.current) return;
+      if (abortRef.current || reqIdRef.current !== reqId) return;
       const message =
         caught instanceof ApiClientError
           ? caught.message
@@ -279,11 +317,14 @@ export function ResultCard({ result, autoLookup = false, initialLookup }: Result
     }
   }, [autoLookup, canLookup, initialLookup, result.normalized, runLookup]);
 
-  const resolvedIdentity = lookup.status === "done" ? lookup.data.identity : null;
+  const resolvedIdentity = canLookup && lookup.status === "done" ? lookup.data.identity : null;
   const liveVerification: LiveVerificationResult | null =
-    lookup.status === "done" ? (lookup.data.liveVerification ?? null) : null;
-  const resolvedName = liveVerification?.entityName ?? resolvedIdentity?.name ?? null;
-  const resolvedSources = lookup.status === "done" ? lookup.data.sources : [];
+    canLookup && lookup.status === "done" ? (lookup.data.liveVerification ?? null) : null;
+  const resolvedName =
+    canLookup && liveVerification?.verificationStatus !== "CONFLICT"
+      ? (liveVerification?.entityName ?? resolvedIdentity?.name ?? null)
+      : null;
+  const resolvedSources = canLookup && lookup.status === "done" ? lookup.data.sources : [];
 
   // Local authoritative dataset takes precedence when VERIFIED/INACTIVE/CONFLICT;
   // otherwise surface the strict evidence-driven live web verification status.
@@ -344,11 +385,18 @@ export function ResultCard({ result, autoLookup = false, initialLookup }: Result
           <p className="cinova-mono mt-2 break-all text-base font-extrabold sm:text-lg">
             {result.normalized || "(empty)"}
           </p>
-          {((verification.verificationStatus === "VERIFIED" || verification.verificationStatus === "INACTIVE") && verification.registeredName) || resolvedName ? (
-            <p className="mt-1 break-words font-display text-2xl leading-tight tracking-wide text-foreground">
-              {((verification.verificationStatus === "VERIFIED" || verification.verificationStatus === "INACTIVE") && verification.registeredName) || resolvedName}
+          {canLookup && effectiveStatus !== "INVALID_FORMAT" && (
+            ((verification.verificationStatus === "VERIFIED" || verification.verificationStatus === "INACTIVE") && verification.registeredName) || resolvedName ? (
+              <p className="mt-1 break-words font-display text-2xl leading-tight tracking-wide text-foreground">
+                {((verification.verificationStatus === "VERIFIED" || verification.verificationStatus === "INACTIVE") && verification.registeredName) || resolvedName}
+              </p>
+            ) : null
+          )}
+          {!canLookup && result.type !== "UNKNOWN" && (
+            <p className="mt-1 font-body text-xs font-semibold text-destructive">
+              Registered entity: Not searched — identifier failed validation.
             </p>
-          ) : null}
+          )}
           <p className="mt-1 font-body text-xs text-muted-foreground">{result.summary}</p>
         </div>
 
@@ -438,7 +486,9 @@ export function ResultCard({ result, autoLookup = false, initialLookup }: Result
             <div className="border border-ink/30 bg-card px-2.5 py-1.5">
               <dt className="font-body text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Registered name (local registry)</dt>
               <dd className="font-body text-xs font-bold">
-                {(verification.verificationStatus === "VERIFIED" || verification.verificationStatus === "INACTIVE") && verification.registeredName ? (
+                {!canLookup ? (
+                  <span className="font-normal italic text-muted-foreground">Not searched — identifier failed validation</span>
+                ) : (verification.verificationStatus === "VERIFIED" || verification.verificationStatus === "INACTIVE") && verification.registeredName ? (
                   verification.registeredName
                 ) : (
                   <span className="font-normal italic text-muted-foreground">Not found in local registry</span>
@@ -448,7 +498,11 @@ export function ResultCard({ result, autoLookup = false, initialLookup }: Result
             <div className="border border-ink/30 bg-card px-2.5 py-1.5">
               <dt className="font-body text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Legal status</dt>
               <dd className="font-body text-xs font-semibold">
-                {verification.legalStatus ?? <span className="font-normal italic text-muted-foreground">Not found in retrieved evidence</span>}
+                {!canLookup ? (
+                  <span className="font-normal italic text-muted-foreground">Not searched</span>
+                ) : (
+                  verification.legalStatus ?? <span className="font-normal italic text-muted-foreground">Not found in retrieved evidence</span>
+                )}
               </dd>
             </div>
           </dl>
@@ -507,7 +561,10 @@ export function ResultCard({ result, autoLookup = false, initialLookup }: Result
                     Live Web Verification ({liveVerification.queriesRun.length} exact queries · {liveVerification.independentSourceCount} independent source{liveVerification.independentSourceCount === 1 ? "" : "s"})
                   </p>
                   <p className="break-words font-display text-2xl leading-tight tracking-wide">
-                    {liveVerification.entityName ?? "Format valid — registered entity could not be verified from available sources."}
+                    {liveVerification.entityName ??
+                      (liveVerification.verificationStatus === "CONFLICT"
+                        ? "Conflicting entity names found — manual MCA verification required."
+                        : "Registered entity could not be verified from retrieved evidence.")}
                   </p>
                 </div>
               </div>
@@ -683,6 +740,11 @@ export function ResultCard({ result, autoLookup = false, initialLookup }: Result
                           <span className={`border px-1.5 py-0.5 text-[10px] font-extrabold uppercase ${auth.className}`}>
                             {auth.label}
                           </span>
+                          {item.ambiguousBulkData && (
+                            <span className="border border-ink bg-hero-yellow px-1.5 py-0.5 text-[10px] font-extrabold uppercase text-[#0d0d0d]">
+                              Ambiguous bulk record
+                            </span>
+                          )}
                           {item.sourceDate && (
                             <span className="text-[10px] text-muted-foreground">{item.sourceDate}</span>
                           )}

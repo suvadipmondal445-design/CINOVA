@@ -142,6 +142,7 @@ export const LiveEvidenceItemSchema = z.object({
   legalStatus: z.string().trim().max(120).nullable(),
   exactMatchingText: z.string().max(600),
   sourceDate: z.string().max(64).nullable(),
+  ambiguousBulkData: z.boolean().optional(),
 });
 export type LiveEvidenceItem = z.infer<typeof LiveEvidenceItemSchema>;
 

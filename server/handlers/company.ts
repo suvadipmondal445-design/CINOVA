@@ -111,6 +111,29 @@ export const companyHandler: ApiHandler = async (req) => {
 
   const decoded = decodeIfIdentifier(identifier || rawQuery);
   const baseIdentity = identityFromDecode(decoded);
+
+  // STRICT VALIDATION GATE: if the input looks like a CIN or LLPIN and fails validation,
+  // STOP immediately — never search Tavily, never call Groq, never cache or return a company name!
+  if (decoded && !decoded.valid && (decoded.type === "CIN" || decoded.type === "LLPIN")) {
+    return jsonResponse(200, {
+      ok: true,
+      aiAvailable: false,
+      decoded,
+      identity: {
+        ...baseIdentity,
+        name: null,
+        incorporationDate: null,
+        companyStatus: null,
+        registeredAddress: null,
+        website: null,
+        industry: null,
+      },
+      sources: [],
+      officialLinks: OFFICIAL_LINKS,
+      notice: `Not searched — identifier failed validation (${decoded.issues[0]?.message ?? "invalid format"}).`,
+    });
+  }
+
   const config = getAiConfig();
   const useSearchApi = isWebSearchConfigured();
   const forceRefresh = body.forceRefresh === true;

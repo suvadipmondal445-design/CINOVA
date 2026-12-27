@@ -2,7 +2,7 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import {
   countInputIdentifiers,
   decodeBatch,
-  detectIdentifierType,
+  decodeIdentifier,
   MAX_BATCH_IDENTIFIERS,
   normalizeIdentifier,
   splitInputLines,
@@ -51,6 +51,7 @@ export function useDecoder(initialInput = "") {
   const [liveResults, setLiveResults] = useState<Record<string, CompanyResponse>>({});
   const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const requestIdRef = useRef(0);
 
   const inputStats = useMemo(() => {
     const lines = splitInputLines(input);
@@ -84,6 +85,7 @@ export function useDecoder(initialInput = "") {
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
+    const reqId = ++requestIdRef.current;
 
     setStatus("decoding");
     setError(null);
@@ -91,15 +93,15 @@ export function useDecoder(initialInput = "") {
     setProgressStage(VERIFY_PROGRESS_STEPS[0]);
     setLiveResults({});
 
-    // Collect unique candidate identifiers IMMEDIATELY so Process B starts
-    // at the exact same instant as Process A (no waiting for validation first!).
+    // STRICT VALIDATION GATE: ONLY launch Process B (live discovery) for identifiers
+    // that pass FULL structural & semantic validation (never invalid CINs/LLPINs!).
     const uniqueCandidates = Array.from(
       new Set(
         splitInputLines(text)
           .map((line) => normalizeIdentifier(line.raw))
           .filter((norm) => {
-            const kind = detectIdentifierType(norm);
-            return kind === "CIN" || kind === "LLPIN";
+            const decoded = decodeIdentifier(norm, 1);
+            return decoded.valid && (decoded.type === "CIN" || decoded.type === "LLPIN");
           }),
       ),
     ).slice(0, MAX_AUTO_PARALLEL_LOOKUPS);
@@ -136,12 +138,28 @@ export function useDecoder(initialInput = "") {
           : Promise.resolve([] as PromiseSettledResult<{ id: string; res: CompanyResponse }>[]);
 
       const [decodedBatch, lookupOutcomes] = await Promise.all([processA, processB]);
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || requestIdRef.current !== reqId) return;
+
+      const validNormalizedSet = new Set(
+        decodedBatch.results
+          .filter((r) => r.valid && (r.type === "CIN" || r.type === "LLPIN"))
+          .map((r) => r.normalized),
+      );
 
       const resolvedMap: Record<string, CompanyResponse> = {};
       for (const outcome of lookupOutcomes) {
         if (outcome.status === "fulfilled") {
-          resolvedMap[outcome.value.id] = outcome.value.res;
+          const { id, res } = outcome.value;
+          if (!validNormalizedSet.has(id)) continue;
+          const expectedNoSep = id.toUpperCase().replace(/[\s\-]+/g, "");
+          if (
+            res.liveVerification &&
+            res.liveVerification.normalizedIdentifier.toUpperCase().replace(/[\s\-]+/g, "") !== expectedNoSep
+          ) {
+            continue;
+          }
+          if (res.liveVerification?.verificationStatus === "INVALID_FORMAT") continue;
+          resolvedMap[id] = res;
         }
       }
 
@@ -152,6 +170,7 @@ export function useDecoder(initialInput = "") {
       setProgress(1);
     } catch (caught) {
       if (caught instanceof Error && caught.name === "AbortError") return;
+      if (requestIdRef.current !== reqId) return;
       setError(caught instanceof Error ? caught.message : "Decoding failed. Please try again.");
       setStatus("error");
     } finally {
@@ -160,6 +179,7 @@ export function useDecoder(initialInput = "") {
   }, [input]);
 
   const clearAll = useCallback(() => {
+    requestIdRef.current += 1;
     abortRef.current?.abort();
     setInput("");
     setBatch(null);
@@ -171,6 +191,7 @@ export function useDecoder(initialInput = "") {
   }, []);
 
   const loadExample = useCallback(() => {
+    requestIdRef.current += 1;
     abortRef.current?.abort();
     setInput(EXAMPLE_INPUT);
     setBatch(null);
