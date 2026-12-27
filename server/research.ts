@@ -249,7 +249,7 @@ function buildGroundedPrompt(input: ResearchInputs): string {
     "- After each key fact, include the exact source URL in parentheses, for example: (source: https://example.com/page).",
     "- Give exact figures and dates as stated by the source. Do not estimate.",
     `- ${UNTRUSTED_DATA_RULE}`,
-    "- Return a detailed, well-structured evidence brief in plain text (under 1800 words).",
+    "- Return a well-structured evidence brief in plain text (under 900 words).",
   ].join("\n");
 }
 
@@ -1080,7 +1080,7 @@ export async function runSuppliedResearch(inputs: ResearchInputs): Promise<Compa
     responseSchema: RESEARCH_JSON_SCHEMA,
     schemaName: "cinova_research_report",
     temperature: 0.1,
-    maxOutputTokens: 8192,
+    maxOutputTokens: 3584,
     timeoutMs: 28_000,
   });
   const parsed = parseJsonFromModel<unknown>(result.text);
@@ -1117,7 +1117,7 @@ export async function runWebResearch(inputs: ResearchInputs): Promise<CompanyRes
     prompt: buildGroundedPrompt(inputs),
     useWebSearch: true,
     temperature: 0.2,
-    maxOutputTokens: 6144,
+    maxOutputTokens: 2560,
     timeoutMs: 27_000,
   });
 
@@ -1169,7 +1169,7 @@ export async function runWebResearch(inputs: ResearchInputs): Promise<CompanyRes
     responseSchema: RESEARCH_JSON_SCHEMA,
     schemaName: "cinova_research_report",
     temperature: 0.1,
-    maxOutputTokens: 8192,
+    maxOutputTokens: 3584,
     timeoutMs: 28_000,
   });
 

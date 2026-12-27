@@ -85,7 +85,7 @@ function errorHint(error: ApiClientError): string {
     case "ai_unavailable":
       return "The CIN & LLPIN decoder still works without AI. To enable company research and CINOVA Copilot, add GROQ_API_KEY to the server environment variables.";
     case "rate_limited":
-      return "Wait a moment, then press Retry. The decoder is not affected.";
+      return "The Groq plan's request or token limit is reached. Wait as shown above, then press Retry. The decoder is not affected.";
     case "timeout":
       return "Public sources can be slow. Press Retry, or switch to “My documents only” and supply a company document.";
     case "network_error":

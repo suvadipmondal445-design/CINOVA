@@ -249,13 +249,21 @@ async function callModelOnce(model: string, apiKey: string, options: GroqCallOpt
 
   if (!response.ok) {
     const apiMessage = payload?.error?.message ?? "";
+    console.error(`[groq] ${response.status} ${model}: ${apiMessage || "(no error message)"}`);
     if (response.status === 429 || /rate.?limit|RESOURCE_EXHAUSTED/i.test(apiMessage)) {
       const retryAfterHeader = response.headers.get("retry-after");
       const retryAfter = retryAfterHeader ? Number(retryAfterHeader) : undefined;
+      const waitSeconds = Number.isFinite(retryAfter) ? Math.max(1, Math.ceil(retryAfter as number)) : undefined;
+      const waitText =
+        waitSeconds === undefined
+          ? "Wait a minute"
+          : waitSeconds >= 90
+            ? `Try again in about ${Math.ceil(waitSeconds / 60)} minutes`
+            : `Try again in about ${waitSeconds} seconds`;
       throw new GroqError(
         "rate_limited",
-        "The AI service is receiving too many requests right now. Please wait a moment and try again.",
-        { status: 429, retryAfterSeconds: Number.isFinite(retryAfter) ? retryAfter : undefined },
+        `${waitText}. The Groq plan's request or token limit is reached. The decoder still works without AI.`,
+        { status: 429, retryAfterSeconds: waitSeconds },
       );
     }
     if (response.status === 404 || /model_not_found|does not exist|decommissioned|model .*not available/i.test(apiMessage)) {
