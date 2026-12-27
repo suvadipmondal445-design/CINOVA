@@ -1133,7 +1133,9 @@ export async function runWebResearch(inputs: ResearchInputs): Promise<CompanyRes
     model: BROWSER_MODEL,
     temperature: 1,
     topP: 1,
-    reasoningEffort: "medium",
+    // Low effort keeps browser sessions short enough for the Vercel timeout
+    // and small enough for the plan's token limit.
+    reasoningEffort: "low",
     maxOutputTokens: 2560,
     timeoutMs: 27_000,
   });
