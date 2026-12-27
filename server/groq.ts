@@ -169,14 +169,27 @@ function collectSources(choice: GroqChoice | undefined): GroqSourceRef[] {
   return sources.slice(0, 40);
 }
 
+/**
+ * Groq browser search adds citation markers such as 【S1】 or 【1†L8-L10】.
+ * Convert source markers to [S1] and drop the rest so they never leak into
+ * company names, report fields or Copilot answers.
+ */
+function normalizeCitations(text: string): string {
+  return text
+    .replace(/【([^】]*)】/g, (_match, inner: string) => (/^[SE]\d+$/.test(inner.trim()) ? `[${inner.trim()}]` : ""))
+    .trim();
+}
+
 function messageText(content: GroqMessageContent): string {
-  if (typeof content === "string") return content.trim();
+  if (typeof content === "string") return normalizeCitations(content);
   if (Array.isArray(content)) {
-    return content
-      .filter((part) => typeof part.text === "string")
-      .map((part) => part.text ?? "")
-      .join("")
-      .trim();
+    return normalizeCitations(
+      content
+        .filter((part) => typeof part.text === "string")
+        .map((part) => part.text ?? "")
+        .join("")
+        .trim(),
+    );
   }
   return "";
 }

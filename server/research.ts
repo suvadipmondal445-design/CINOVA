@@ -486,7 +486,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function cleanString(value: unknown, maxLength: number): string {
   if (typeof value !== "string") return "";
-  return value.replace(/\r\n/g, "\n").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim().slice(0, maxLength);
+  return value
+    .replace(/【[^】]*】/g, "")
+    .replace(/\r\n/g, "\n")
+    .replace(/[ \t]+/g, " ")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim()
+    .slice(0, maxLength);
 }
 
 function cleanStringOrNull(value: unknown, maxLength: number): string | null {

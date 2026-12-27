@@ -48,7 +48,12 @@ function parseIdentitySummary(text: string): Partial<CompanyIdentity> {
     if (!match) continue;
     const key = fieldMap[match[1].trim().toLowerCase()];
     if (!key) continue;
-    const value = match[2].replace(/^[*_`]+|[*_`]+$/g, "").trim();
+    const value = match[2]
+      .replace(/【[^】]*】/g, "")
+      .replace(/\[S\d+\]/gi, "")
+      .replace(/\[\d+†[^\]]*\]/g, "")
+      .replace(/^[*_`]+|[*_`]+$/g, "")
+      .trim();
     if (!value || /^(not found|unknown|n\/a|none|—|-)$/i.test(value)) continue;
     if (value.length > 400) continue;
     (result[key] as string) = value;
