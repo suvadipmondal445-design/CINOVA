@@ -10,6 +10,7 @@ import { z } from "zod";
 
 export const VERIFICATION_STATUSES = [
   "VERIFIED",
+  "CORROBORATED",
   "NOT_FOUND",
   "INVALID_FORMAT",
   "INACTIVE",
@@ -115,7 +116,7 @@ export type AiIdentifierExtraction = z.infer<typeof AiIdentifierExtractionSchema
 
 /**
  * Schema for supplementary discovery records (e.g. Tavily/web findings).
- * These records are NEVER authoritative and NEVER authorize VERIFIED status.
+ * These records are NEVER authoritative on their own unless from mca.gov.in / .gov.in.
  */
 export const SupplementarySourceSchema = z.object({
   title: z.string().trim().min(1).max(300),
@@ -124,3 +125,45 @@ export const SupplementarySourceSchema = z.object({
   authority: z.literal("supplementary"),
 });
 export type SupplementarySource = z.infer<typeof SupplementarySourceSchema>;
+
+export const EvidenceAuthoritySchema = z.enum(["authoritative", "secondary-registry", "other"]);
+export type EvidenceAuthority = z.infer<typeof EvidenceAuthoritySchema>;
+
+export const LiveEvidenceItemSchema = z.object({
+  sourceName: z.string().trim().min(1).max(200),
+  sourceUrl: z.string().url().max(1000),
+  authority: EvidenceAuthoritySchema,
+  exactIdentifier: z.string().min(7).max(24),
+  entityName: z.string().trim().min(1).max(300).nullable(),
+  entityType: z.string().trim().max(80).nullable(),
+  incorporationDate: z.string().trim().max(80).nullable(),
+  registeredLocation: z.string().trim().max(240).nullable(),
+  legalStatus: z.string().trim().max(120).nullable(),
+  exactMatchingText: z.string().max(600),
+  sourceDate: z.string().max(64).nullable(),
+});
+export type LiveEvidenceItem = z.infer<typeof LiveEvidenceItemSchema>;
+
+export const LiveVerificationResultSchema = z.object({
+  input: z.string(),
+  identifier: z.string(),
+  normalizedIdentifier: z.string(),
+  identifierType: IdentifierTypeSchema,
+  structurallyValid: z.boolean(),
+  verificationStatus: VerificationStatusSchema,
+  entityName: z.string().nullable(),
+  entityType: z.string().nullable(),
+  incorporationDate: z.string().nullable(),
+  registeredLocation: z.string().nullable(),
+  legalStatus: z.string().nullable(),
+  summary: z.string().nullable(),
+  discrepancyNote: z.string().nullable(),
+  message: z.string(),
+  queriesRun: z.array(z.string()),
+  independentSourceCount: z.number().int().min(0),
+  authoritativeSourceCount: z.number().int().min(0),
+  evidence: z.array(LiveEvidenceItemSchema),
+  checkedAt: z.string(),
+  mode: z.enum(["live-web", "api-route"]),
+});
+export type LiveVerificationResult = z.infer<typeof LiveVerificationResultSchema>;

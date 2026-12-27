@@ -73,8 +73,10 @@ export function DecoderPage() {
     input,
     setInput,
     batch,
+    liveResults,
     status,
     progress,
+    progressStage,
     error,
     lineCount,
     inputStats,
@@ -139,6 +141,12 @@ export function DecoderPage() {
   useEffect(() => {
     setVisibleCount(PAGE_SIZE);
   }, [batch, filter, query]);
+
+  const validIdCount = useMemo(
+    () => (batch ? batch.results.filter((r) => r.valid && (r.type === "CIN" || r.type === "LLPIN")).length : 0),
+    [batch],
+  );
+  const autoVerifySmallBatch = validIdCount > 0 && validIdCount <= 5;
 
   const visible = filtered.slice(0, visibleCount);
 
@@ -275,7 +283,7 @@ export function DecoderPage() {
               className="font-display text-lg uppercase tracking-wider"
             >
               {decoding ? <Spinner size={18} /> : <Sparkles className="h-4 w-4" aria-hidden="true" />}
-              {decoding ? "Decoding…" : "Decode identifiers"}
+              {decoding ? "Verifying…" : "Verify & Decode"}
             </Button>
             <Button type="button" variant="outline" onClick={loadExample} disabled={decoding}>
               <FileText className="h-4 w-4" aria-hidden="true" /> Example input
@@ -298,7 +306,7 @@ export function DecoderPage() {
               <div className="flex items-center justify-between font-body text-xs font-bold uppercase tracking-wide">
                 <span className="flex items-center gap-1.5">
                   <Sparkles className="cinova-twinkle h-3.5 w-3.5 text-hero-red" aria-hidden="true" />
-                  Processing in chunks…
+                  {progressStage || "Checking identifier format and searching company registry…"}
                 </span>
                 <span>{Math.round(progress * 100)}%</span>
               </div>
@@ -524,7 +532,8 @@ export function DecoderPage() {
                   <ResultCard
                     key={`${result.row}-${result.normalized}`}
                     result={result}
-                    autoLookup={false}
+                    autoLookup={autoVerifySmallBatch}
+                    initialLookup={liveResults[result.normalized]}
                   />
                 ))}
               </div>

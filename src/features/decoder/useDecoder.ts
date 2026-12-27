@@ -2,10 +2,14 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import {
   countInputIdentifiers,
   decodeBatch,
+  detectIdentifierType,
   MAX_BATCH_IDENTIFIERS,
+  normalizeIdentifier,
   splitInputLines,
 } from "../../lib/validation";
 import type { DecodeBatchResult } from "../../types/corporate";
+import type { CompanyResponse } from "../../types/research";
+import { fetchCompanyLookupCached } from "./lookup-cache";
 
 /**
  * Example batch for the "Example input" button.
@@ -28,11 +32,23 @@ export const EXAMPLE_INPUT = [
 
 export type DecodeStatus = "idle" | "decoding" | "done" | "error";
 
+export const VERIFY_PROGRESS_STEPS = [
+  "Checking identifier format…",
+  "Searching company registry information…",
+  "Retrieving company records…",
+  "Matching identifier with company name…",
+  "Preparing verification result…",
+] as const;
+
+const MAX_AUTO_PARALLEL_LOOKUPS = 10;
+
 export function useDecoder(initialInput = "") {
   const [input, setInput] = useState(initialInput);
   const [batch, setBatch] = useState<DecodeBatchResult | null>(null);
   const [status, setStatus] = useState<DecodeStatus>("idle");
   const [progress, setProgress] = useState(0);
+  const [progressStage, setProgressStage] = useState<string>("");
+  const [liveResults, setLiveResults] = useState<Record<string, CompanyResponse>>({});
   const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
@@ -71,22 +87,75 @@ export function useDecoder(initialInput = "") {
 
     setStatus("decoding");
     setError(null);
-    setProgress(0);
+    setProgress(0.1);
+    setProgressStage(VERIFY_PROGRESS_STEPS[0]);
+    setLiveResults({});
+
+    // Collect unique candidate identifiers IMMEDIATELY so Process B starts
+    // at the exact same instant as Process A (no waiting for validation first!).
+    const uniqueCandidates = Array.from(
+      new Set(
+        splitInputLines(text)
+          .map((line) => normalizeIdentifier(line.raw))
+          .filter((norm) => {
+            const kind = detectIdentifierType(norm);
+            return kind === "CIN" || kind === "LLPIN";
+          }),
+      ),
+    ).slice(0, MAX_AUTO_PARALLEL_LOOKUPS);
+
+    let stageTimer: ReturnType<typeof setInterval> | null = null;
+    if (uniqueCandidates.length > 0) {
+      let stepIdx = 1;
+      setProgressStage(VERIFY_PROGRESS_STEPS[1]);
+      stageTimer = setInterval(() => {
+        stepIdx = Math.min(VERIFY_PROGRESS_STEPS.length - 1, stepIdx + 1);
+        setProgressStage(VERIFY_PROGRESS_STEPS[stepIdx]);
+        setProgress((prev) => Math.max(prev, Math.min(0.92, 0.2 + stepIdx * 0.18)));
+      }, 1_400);
+    }
 
     try {
-      const result = await decodeBatch(text, {
+      // PROCESS A (Format Validation) + PROCESS B (Live Company Discovery) IN PARALLEL!
+      const processA = decodeBatch(text, {
         chunkSize: 100,
         signal: controller.signal,
-        onProgress: (processed, count) => setProgress(count > 0 ? processed / count : 0),
+        onProgress: (processed, count) => {
+          const frac = count > 0 ? processed / count : 0;
+          setProgress((prev) => Math.max(prev, uniqueCandidates.length > 0 ? Math.min(0.25, frac * 0.25) : frac));
+        },
       });
+
+      const processB =
+        uniqueCandidates.length > 0
+          ? Promise.allSettled(
+              uniqueCandidates.map((id) =>
+                fetchCompanyLookupCached(id).then((res) => ({ id, res })),
+              ),
+            )
+          : Promise.resolve([] as PromiseSettledResult<{ id: string; res: CompanyResponse }>[]);
+
+      const [decodedBatch, lookupOutcomes] = await Promise.all([processA, processB]);
       if (controller.signal.aborted) return;
-      setBatch(result);
+
+      const resolvedMap: Record<string, CompanyResponse> = {};
+      for (const outcome of lookupOutcomes) {
+        if (outcome.status === "fulfilled") {
+          resolvedMap[outcome.value.id] = outcome.value.res;
+        }
+      }
+
+      setProgressStage(VERIFY_PROGRESS_STEPS[4]);
+      setLiveResults(resolvedMap);
+      setBatch(decodedBatch);
       setStatus("done");
       setProgress(1);
     } catch (caught) {
       if (caught instanceof Error && caught.name === "AbortError") return;
       setError(caught instanceof Error ? caught.message : "Decoding failed. Please try again.");
       setStatus("error");
+    } finally {
+      if (stageTimer) clearInterval(stageTimer);
     }
   }, [input]);
 
@@ -94,8 +163,10 @@ export function useDecoder(initialInput = "") {
     abortRef.current?.abort();
     setInput("");
     setBatch(null);
+    setLiveResults({});
     setStatus("idle");
     setProgress(0);
+    setProgressStage("");
     setError(null);
   }, []);
 
@@ -103,8 +174,10 @@ export function useDecoder(initialInput = "") {
     abortRef.current?.abort();
     setInput(EXAMPLE_INPUT);
     setBatch(null);
+    setLiveResults({});
     setStatus("idle");
     setProgress(0);
+    setProgressStage("");
     setError(null);
   }, []);
 
@@ -112,8 +185,10 @@ export function useDecoder(initialInput = "") {
     input,
     setInput,
     batch,
+    liveResults,
     status,
     progress,
+    progressStage,
     error,
     lineCount,
     inputStats,

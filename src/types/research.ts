@@ -1,4 +1,5 @@
 import type { DecodedIdentifier } from "./corporate";
+import type { LiveVerificationResult } from "../lib/verification/schemas";
 
 export type ResearchMode = "web" | "supplied" | "none";
 
@@ -188,4 +189,5 @@ export interface CompanyResponse {
   sources: ResearchSource[];
   officialLinks: OfficialLink[];
   notice: string | null;
+  liveVerification?: LiveVerificationResult | null;
 }

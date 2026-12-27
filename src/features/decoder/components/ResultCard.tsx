@@ -21,12 +21,14 @@ import type { CinSegmentBreakdown, DecodedIdentifier } from "../../../types/corp
 import type { CompanyResponse } from "../../../types/research";
 import { useRegistry } from "../../../lib/registry/RegistryContext";
 import { verifyIdentifier } from "../../../lib/verification/engine";
-import type { VerificationStatus } from "../../../lib/verification/schemas";
-import { ApiClientError, resolveCompanyIdentity } from "../../../lib/research/api-client";
+import type { EvidenceAuthority, LiveVerificationResult, VerificationStatus } from "../../../lib/verification/schemas";
+import { ApiClientError } from "../../../lib/research/api-client";
 import { resultToText } from "../../../lib/validation";
+import { fetchCompanyLookupCached, getCachedCompanyLookup } from "../lookup-cache";
 
 const STATUS_BADGE_STYLE: Record<VerificationStatus, { label: string; className: string }> = {
   VERIFIED: { label: "VERIFIED", className: "bg-gamma-green text-white border-ink" },
+  CORROBORATED: { label: "CORROBORATED", className: "bg-hero-blue text-white border-ink" },
   INVALID_FORMAT: { label: "INVALID FORMAT", className: "bg-hero-red text-white border-ink" },
   NOT_FOUND: { label: "NOT FOUND", className: "bg-destructive/90 text-white border-ink" },
   INACTIVE: { label: "INACTIVE", className: "bg-muted text-foreground border-ink" },
@@ -34,34 +36,21 @@ const STATUS_BADGE_STYLE: Record<VerificationStatus, { label: string; className:
   CONFLICT: { label: "CONFLICT", className: "bg-cosmic-orange text-[#0d0d0d] border-ink" },
 };
 
+const AUTHORITY_LABELS: Record<EvidenceAuthority, { label: string; className: string }> = {
+  authoritative: { label: "Authoritative MCA / Gov", className: "bg-gamma-green text-white border-ink" },
+  "secondary-registry": { label: "Secondary registry", className: "bg-hero-blue text-white border-ink" },
+  other: { label: "Web source", className: "bg-muted text-foreground border-ink" },
+};
+
 interface ResultCardProps {
   result: DecodedIdentifier;
-  /** Automatically call /api/company on mount (used for small batches of 1–3 valid IDs). */
+  /** Automatically call live verification on mount if not already provided. */
   autoLookup?: boolean;
+  /** Pre-fetched parallel verification result from useDecoder's Promise.all run. */
+  initialLookup?: CompanyResponse;
 }
 
 const MCA_MASTER_DATA_URL = "https://www.mca.gov.in/content/mca/global/en/mca/master-data.html";
-const identityLookupCache = new Map<string, CompanyResponse>();
-const inFlightLookups = new Map<string, Promise<CompanyResponse>>();
-
-function fetchCompanyIdentityCached(identifier: string, force = false): Promise<CompanyResponse> {
-  if (!force) {
-    const cached = identityLookupCache.get(identifier);
-    if (cached) return Promise.resolve(cached);
-    const pending = inFlightLookups.get(identifier);
-    if (pending) return pending;
-  }
-  const request = resolveCompanyIdentity({ identifier })
-    .then((data) => {
-      identityLookupCache.set(identifier, data);
-      return data;
-    })
-    .finally(() => {
-      inFlightLookups.delete(identifier);
-    });
-  inFlightLookups.set(identifier, request);
-  return request;
-}
 
 type LookupState =
   | { status: "idle" }
@@ -221,27 +210,33 @@ function LlpinBreakdownView({ result }: { result: DecodedIdentifier }) {
   );
 }
 
-export function ResultCard({ result, autoLookup = false }: ResultCardProps) {
+export function ResultCard({ result, autoLookup = false, initialLookup }: ResultCardProps) {
   const { index: registryIndex, metadata: registryMeta } = useRegistry();
   const verification = useMemo(
     () => verifyIdentifier(result.input, registryIndex, registryMeta),
     [result.input, registryIndex, registryMeta],
   );
-  const badgeStyle = STATUS_BADGE_STYLE[verification.verificationStatus];
   const typeLabel = verification.identifierType === "UNKNOWN" ? "UNRECOGNISED" : verification.identifierType;
   const canLookup = result.valid && (result.type === "CIN" || result.type === "LLPIN");
 
   const [lookup, setLookup] = useState<LookupState>(() => {
-    const cached = canLookup ? identityLookupCache.get(result.normalized) : undefined;
+    if (initialLookup) return { status: "done", data: initialLookup };
+    const cached = canLookup ? getCachedCompanyLookup(result.normalized) : undefined;
     return cached ? { status: "done", data: cached } : { status: "idle" };
   });
   const abortRef = useRef(false);
   const autoTriggeredRef = useRef(false);
 
+  useEffect(() => {
+    if (initialLookup) {
+      setLookup({ status: "done", data: initialLookup });
+    }
+  }, [initialLookup]);
+
   const runLookup = useCallback(async (force = false) => {
     if (!canLookup) return;
     if (!force) {
-      const cached = identityLookupCache.get(result.normalized);
+      const cached = getCachedCompanyLookup(result.normalized);
       if (cached) {
         setLookup({ status: "done", data: cached });
         return;
@@ -250,7 +245,7 @@ export function ResultCard({ result, autoLookup = false }: ResultCardProps) {
     setLookup({ status: "loading" });
 
     try {
-      const data = await fetchCompanyIdentityCached(result.normalized, force);
+      const data = await fetchCompanyLookupCached(result.normalized, force);
       if (abortRef.current) return;
       setLookup({ status: "done", data });
     } catch (caught) {
@@ -271,15 +266,36 @@ export function ResultCard({ result, autoLookup = false }: ResultCardProps) {
   }, []);
 
   useEffect(() => {
-    if (autoLookup && canLookup && !autoTriggeredRef.current && !identityLookupCache.has(result.normalized)) {
+    if (
+      autoLookup &&
+      canLookup &&
+      !initialLookup &&
+      !autoTriggeredRef.current &&
+      !getCachedCompanyLookup(result.normalized)
+    ) {
       autoTriggeredRef.current = true;
       void runLookup(false);
     }
-  }, [autoLookup, canLookup, result.normalized, runLookup]);
+  }, [autoLookup, canLookup, initialLookup, result.normalized, runLookup]);
 
   const resolvedIdentity = lookup.status === "done" ? lookup.data.identity : null;
-  const resolvedName = resolvedIdentity?.name ?? null;
+  const liveVerification: LiveVerificationResult | null =
+    lookup.status === "done" ? (lookup.data.liveVerification ?? null) : null;
+  const resolvedName = liveVerification?.entityName ?? resolvedIdentity?.name ?? null;
   const resolvedSources = lookup.status === "done" ? lookup.data.sources : [];
+
+  // Local authoritative dataset takes precedence when VERIFIED/INACTIVE/CONFLICT;
+  // otherwise surface the strict evidence-driven live web verification status.
+  const effectiveStatus: VerificationStatus =
+    verification.verificationStatus === "VERIFIED" ||
+    verification.verificationStatus === "INACTIVE" ||
+    verification.verificationStatus === "CONFLICT" ||
+    verification.verificationStatus === "INVALID_FORMAT"
+      ? verification.verificationStatus
+      : liveVerification
+        ? liveVerification.verificationStatus
+        : verification.verificationStatus;
+  const badgeStyle = STATUS_BADGE_STYLE[effectiveStatus];
 
   return (
     <article
@@ -296,12 +312,18 @@ export function ResultCard({ result, autoLookup = false }: ResultCardProps) {
               <Hash className="h-3 w-3" aria-hidden="true" />
               {result.row}
             </span>
+            {result.valid && (
+              <span className="inline-flex items-center gap-1 border-2 border-ink bg-gamma-green px-2 py-0.5 font-body text-[11px] font-extrabold uppercase tracking-wide text-white shadow-panel">
+                <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                FORMAT VALID
+              </span>
+            )}
             <span
               className={`inline-flex items-center gap-1 border-2 px-2 py-0.5 font-body text-[11px] font-extrabold uppercase tracking-wide shadow-panel ${badgeStyle.className}`}
             >
-              {verification.verificationStatus === "VERIFIED" ? (
+              {effectiveStatus === "VERIFIED" ? (
                 <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-              ) : verification.verificationStatus === "INVALID_FORMAT" || verification.verificationStatus === "NOT_FOUND" ? (
+              ) : effectiveStatus === "INVALID_FORMAT" || effectiveStatus === "NOT_FOUND" ? (
                 <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
               ) : (
                 <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
@@ -360,10 +382,10 @@ export function ResultCard({ result, autoLookup = false }: ResultCardProps) {
                   <Search className="h-3.5 w-3.5" aria-hidden="true" />
                 )}
                 {lookup.status === "loading"
-                  ? "Searching…"
+                  ? "Verifying…"
                   : lookup.status === "done"
-                    ? "Refresh web refs"
-                    : "Supplementary web refs"}
+                    ? "Re-verify online"
+                    : "Verify online"}
               </Button>
               <Button asChild variant="heroBlue" size="sm">
                 <Link to={`/intelligence?q=${encodeURIComponent(result.normalized)}`}>
@@ -459,7 +481,117 @@ export function ResultCard({ result, autoLookup = false }: ResultCardProps) {
           </div>
         )}
 
-        {canLookup && lookup.status === "done" && resolvedName && (
+        {canLookup && lookup.status === "done" && liveVerification && (
+          <div className="cinova-pop border-3 border-ink bg-card p-3.5 shadow-panel">
+            <div className="flex flex-wrap items-start justify-between gap-2 border-b-2 border-dashed border-ink/50 pb-2.5">
+              <div className="flex min-w-0 items-center gap-2">
+                <Building2 className="h-5 w-5 shrink-0" aria-hidden="true" />
+                <div className="min-w-0">
+                  <p className="font-body text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">
+                    Live Web Verification ({liveVerification.queriesRun.length} exact queries · {liveVerification.independentSourceCount} independent source{liveVerification.independentSourceCount === 1 ? "" : "s"})
+                  </p>
+                  <p className="break-words font-display text-2xl leading-tight tracking-wide">
+                    {liveVerification.entityName ?? "Format valid. Registered entity name could not be verified."}
+                  </p>
+                </div>
+              </div>
+              <span className={`inline-flex items-center gap-1 border-2 px-2 py-0.5 font-body text-[11px] font-extrabold uppercase tracking-wide ${STATUS_BADGE_STYLE[liveVerification.verificationStatus].className}`}>
+                {STATUS_BADGE_STYLE[liveVerification.verificationStatus].label}
+              </span>
+            </div>
+
+            <dl className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="border-2 border-ink bg-background px-2.5 py-1.5">
+                <dt className="font-body text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">Identifier</dt>
+                <dd className="cinova-mono text-xs font-bold">{liveVerification.identifier}</dd>
+              </div>
+              <div className="border-2 border-ink bg-background px-2.5 py-1.5">
+                <dt className="font-body text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">Entity type</dt>
+                <dd className="font-body text-xs font-semibold">{liveVerification.entityType ?? "—"}</dd>
+              </div>
+              <div className="border-2 border-ink bg-background px-2.5 py-1.5">
+                <dt className="font-body text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">Incorporation date</dt>
+                <dd className="font-body text-xs font-semibold">{liveVerification.incorporationDate ?? <span className="italic text-muted-foreground">Not stated in evidence</span>}</dd>
+              </div>
+              <div className="border-2 border-ink bg-background px-2.5 py-1.5">
+                <dt className="font-body text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">Legal status</dt>
+                <dd className="font-body text-xs font-semibold">{liveVerification.legalStatus ?? <span className="italic text-muted-foreground">Not stated in evidence</span>}</dd>
+              </div>
+              {liveVerification.registeredLocation && (
+                <div className="border-2 border-ink bg-background px-2.5 py-1.5 sm:col-span-2 lg:col-span-4">
+                  <dt className="font-body text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">Registered location</dt>
+                  <dd className="font-body text-xs font-semibold">{liveVerification.registeredLocation}</dd>
+                </div>
+              )}
+            </dl>
+
+            <p className="mt-2.5 font-body text-xs">{liveVerification.message}</p>
+
+            {liveVerification.summary && (
+              <p className="mt-1.5 font-body text-xs text-muted-foreground">
+                <strong>Evidence summary:</strong> {liveVerification.summary}
+              </p>
+            )}
+
+            {liveVerification.discrepancyNote && (
+              <div className="mt-2 border-2 border-ink bg-cosmic-orange/25 p-2 font-body text-xs">
+                <strong>Discrepancy:</strong> {liveVerification.discrepancyNote}
+              </div>
+            )}
+
+            {liveVerification.evidence.length > 0 && (
+              <div className="mt-3 space-y-2">
+                <p className="font-body text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">
+                  Retrieved exact-match evidence ({liveVerification.evidence.length})
+                </p>
+                {liveVerification.evidence.map((item) => {
+                  const auth = AUTHORITY_LABELS[item.authority];
+                  return (
+                    <div key={item.sourceUrl} className="border-2 border-ink bg-background p-2.5 font-body text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <a
+                          href={item.sourceUrl}
+                          target="_blank"
+                          rel="noreferrer noopener"
+                          className="inline-flex items-center gap-1 font-bold underline underline-offset-2"
+                        >
+                          {item.sourceName}
+                          <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
+                        </a>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className={`border px-1.5 py-0.5 text-[10px] font-extrabold uppercase ${auth.className}`}>
+                            {auth.label}
+                          </span>
+                          {item.sourceDate && (
+                            <span className="text-[10px] text-muted-foreground">{item.sourceDate}</span>
+                          )}
+                        </div>
+                      </div>
+                      <p className="mt-1.5 border-l-2 border-ink/40 pl-2 italic text-muted-foreground">
+                        “{item.exactMatchingText}”
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 font-body text-[11px] text-muted-foreground">
+              <span>Checked {new Date(liveVerification.checkedAt).toLocaleString("en-IN")}</span>
+              <a
+                href={MCA_MASTER_DATA_URL}
+                target="_blank"
+                rel="noreferrer noopener"
+                className="inline-flex items-center gap-0.5 font-semibold underline underline-offset-2 hover:text-foreground"
+              >
+                Verify on MCA master data
+                <ExternalLink className="h-2.5 w-2.5" aria-hidden="true" />
+              </a>
+            </div>
+          </div>
+        )}
+
+        {canLookup && lookup.status === "done" && !liveVerification && resolvedName && (
           <div className="cinova-pop border-2 border-dashed border-ink bg-hero-yellow/15 p-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-2">
@@ -544,9 +676,10 @@ export function ResultCard({ result, autoLookup = false }: ResultCardProps) {
           </div>
         )}
 
-        {canLookup && lookup.status === "done" && !resolvedName && (
+        {canLookup && lookup.status === "done" && !liveVerification && !resolvedName && (
           <div className="flex flex-wrap items-center justify-between gap-2 border-2 border-dashed border-ink bg-background p-3 font-body text-xs">
             <p className="text-muted-foreground">
+              {result.valid ? "Format valid. Registered entity name could not be verified. " : ""}
               {lookup.data.notice ?? "No matching company name was found in public sources."}{" "}
               <a
                 href={MCA_MASTER_DATA_URL}

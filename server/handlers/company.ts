@@ -23,7 +23,8 @@ import {
 import { TtlCache, normalizeCacheKey } from "../cache.js";
 import { callGroq, GroqError, getAiConfig } from "../groq.js";
 import { isWebSearchConfigured, searchWeb } from "../tavily.js";
-import type { CompanyIdentity, CompanyResponse, OfficialLink } from "../../src/types/research";
+import { runLiveWebVerification } from "../../src/lib/verification/live-web.js";
+import type { CompanyIdentity, CompanyResponse, OfficialLink, ResearchSource } from "../../src/types/research";
 
 const identityCache = new TtlCache<CompanyResponse>({ maxEntries: 300, ttlMs: 6 * 60 * 60 * 1000 });
 
@@ -118,6 +119,67 @@ export const companyHandler: ApiHandler = async (req) => {
   if (!forceRefresh) {
     const cached = identityCache.get(cacheKey);
     if (cached) return jsonResponse(200, cached);
+  }
+
+  // Exact Tavily-first 5-query live verification for valid CIN/LLPIN identifiers.
+  if (decoded?.valid && (decoded.type === "CIN" || decoded.type === "LLPIN") && useSearchApi && body.useLegacySearch !== true) {
+    const tavilyKey = (process.env.TAVILY_API_KEY ?? "").trim();
+    const live = await runLiveWebVerification(subject, {
+      tavilyApiKey: tavilyKey,
+      groqApiKey: config.available ? config.apiKey : undefined,
+      groqModel: config.available ? config.defaultModel : undefined,
+      mode: "api-route",
+      maxExtractUrls: 4,
+      timeoutMs: 14_000,
+    });
+
+    const fallbackIncorporationDate =
+      decoded.type === "CIN" && decoded.cin?.incorporationYear.year
+        ? `${decoded.cin.incorporationYear.year} (year from CIN)`
+        : null;
+    const fallbackIndustry =
+      decoded.type === "CIN" && decoded.cin
+        ? decoded.cin.industryCode.label
+          ? `${decoded.cin.industryCode.label} (NIC ${decoded.cin.industryCode.code})`
+          : decoded.cin.industryCode.divisionLabel
+            ? `${decoded.cin.industryCode.divisionLabel} (NIC ${decoded.cin.industryCode.code})`
+            : null
+        : null;
+
+    const accessedAt = new Date().toISOString().slice(0, 10);
+    const liveSources: ResearchSource[] = live.evidence.map((item, idx) => ({
+      id: `S${idx + 1}`,
+      title: item.entityName ? `${item.entityName} — ${item.sourceName}` : item.sourceName,
+      url: item.sourceUrl,
+      publisher: item.sourceName,
+      date: item.sourceDate,
+      kind: item.authority === "authoritative" ? "mca" : item.authority === "secondary-registry" ? "company-database" : "other",
+      accessedAt,
+      origin: "web",
+    }));
+
+    const responsePayload: CompanyResponse = {
+      ok: true,
+      aiAvailable: config.available,
+      decoded,
+      identity: {
+        ...baseIdentity,
+        name: live.entityName,
+        incorporationDate: live.incorporationDate ?? fallbackIncorporationDate,
+        companyStatus: live.legalStatus,
+        registeredAddress: live.registeredLocation,
+        industry: fallbackIndustry,
+      },
+      sources: liveSources,
+      officialLinks: OFFICIAL_LINKS,
+      notice: live.message,
+      liveVerification: live,
+    };
+
+    if (live.entityName && live.verificationStatus !== "UNVERIFIED") {
+      identityCache.set(cacheKey, responsePayload);
+    }
+    return jsonResponse(200, responsePayload);
   }
 
   // If neither AI nor web search is configured, return local decoding + MCA links.

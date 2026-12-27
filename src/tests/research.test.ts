@@ -399,7 +399,7 @@ describe("companyHandler CIN identity lookup", () => {
     const okRes = await companyHandler({
       method: "POST",
       headers: {},
-      body: { identifier: "L85110KA1981PLC013115" },
+      body: { identifier: "L85110KA1981PLC013115", useLegacySearch: true },
       ip: "127.0.0.1",
     });
     expect(okRes.status).toBe(200);
@@ -414,7 +414,7 @@ describe("companyHandler CIN identity lookup", () => {
     const fallbackRes = await companyHandler({
       method: "POST",
       headers: {},
-      body: { identifier: "L85110KA1981PLC013115", forceRefresh: true },
+      body: { identifier: "L85110KA1981PLC013115", forceRefresh: true, useLegacySearch: true },
       ip: "127.0.0.2",
     });
     expect(fallbackRes.status).toBe(200);
