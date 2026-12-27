@@ -7,10 +7,14 @@ import {
   buildTargetedQueries,
   decodeIfIdentifier,
   extractCompanyIdentityFromResults,
+  extractCoreBrandName,
   findMissingPlaceholders,
   sanitizeExtraction,
+  scoreAndFilterResults,
+  verifyExtractedFacts,
   runWebResearch,
 } from "../../server/research";
+import { TtlCache } from "../../server/cache";
 import * as tavily from "../../server/tavily";
 import * as groq from "../../server/groq";
 import { companyHandler } from "../../server/handlers/company";
@@ -21,6 +25,7 @@ vi.mock("../../server/tavily", async () => {
     ...actual,
     isWebSearchConfigured: vi.fn(),
     searchWeb: vi.fn(),
+    extractWebPages: vi.fn(async () => []),
   };
 });
 
@@ -121,9 +126,10 @@ describe("multi-stage query planning", () => {
   it("generates targeted placeholder queries for all five report buckets", () => {
     const plans = buildTargetedQueries("Infosys Limited", "L85110KA1981PLC013115");
     expect(plans.map((p) => p.bucket)).toEqual(["identity", "business", "financials", "directors", "history"]);
-    expect(plans.every((p) => p.query.includes("Infosys Limited"))).toBe(true);
+    expect(plans.every((p) => p.query.includes("Infosys"))).toBe(true);
+    expect(plans.find((p) => p.bucket === "identity")?.query).toContain("Infosys Limited");
+    expect(plans.find((p) => p.bucket === "directors")?.query).toContain("Infosys Limited");
     expect(plans.find((p) => p.bucket === "financials")?.query).toMatch(/revenue|profit/i);
-    expect(plans.find((p) => p.bucket === "directors")?.query).toMatch(/directors/i);
   });
 
   it("detects missing placeholders and builds focused gap-fill queries", () => {
@@ -401,18 +407,106 @@ describe("companyHandler CIN identity lookup", () => {
     expect(okBody.identity.roc).toBe("ROC Bangalore");
     expect(okBody.identity.state).toBe("Karnataka");
 
-    // Case 2: Groq throws 429 — still returns Tavily-resolved company name!
+    // Case 2: Groq throws 429 — with forceRefresh, bypasses cache and still returns Tavily-resolved name!
     vi.mocked(groq.callGroq).mockRejectedValueOnce(new groq.GroqError("rate_limited", "Busy", { status: 429 }));
 
     const fallbackRes = await companyHandler({
       method: "POST",
       headers: {},
-      body: { identifier: "L85110KA1981PLC013115" },
+      body: { identifier: "L85110KA1981PLC013115", forceRefresh: true },
       ip: "127.0.0.2",
     });
     expect(fallbackRes.status).toBe(200);
     const fallbackBody = fallbackRes.body as { identity: { name: string | null; listingStatus: string | null } };
     expect(fallbackBody.identity.name).toBe("Infosys Limited");
     expect(fallbackBody.identity.listingStatus).toBe("Listed");
+  });
+});
+
+describe("accuracy & reliability upgrades", () => {
+  it("strips Indian legal suffixes to derive core brand names for business/news searches", () => {
+    expect(extractCoreBrandName("Tata Consultancy Services Limited")).toBe("Tata Consultancy Services");
+    expect(extractCoreBrandName("Acme Infra Solutions Private Limited")).toBe("Acme Infra Solutions");
+    expect(extractCoreBrandName("Nova Analytics LLP")).toBe("Nova Analytics");
+    const plans = buildTargetedQueries("Tata Consultancy Services Limited", "L22210MH1995PLC084781");
+    expect(plans.find((p) => p.bucket === "business")?.query).toContain('"Tata Consultancy Services"');
+    expect(plans.find((p) => p.bucket === "identity")?.includeDomains).toContain("zaubacorp.com");
+    expect(plans.find((p) => p.bucket === "financials")?.includeDomains).toContain("screener.in");
+    expect(plans.find((p) => p.bucket === "history")?.includeDomains).toContain("economictimes.indiatimes.com");
+  });
+
+  it("rejects wrong-CIN namesake snippets, boosts exact CIN matches, and removes near-duplicates", () => {
+    const filtered = scoreAndFilterResults(
+      [
+        {
+          title: "Wrong Apex Technologies Pvt Ltd",
+          url: "https://www.zaubacorp.com/wrong",
+          content: "Apex Technologies Pvt Ltd CIN U72200DL2019PTC999999 registered in Delhi.",
+          publishedDate: null,
+        },
+        {
+          title: "Apex Technologies Pvt Ltd — Exact Match",
+          url: "https://www.zaubacorp.com/exact",
+          content: "Apex Technologies Pvt Ltd CIN U62011KA2021PTC123456 incorporated 2021 in Karnataka software services platform cloud.",
+          publishedDate: null,
+        },
+        {
+          title: "Apex Technologies Mirror",
+          url: "https://www.tofler.in/mirror",
+          content: "Apex Technologies Pvt Ltd CIN U62011KA2021PTC123456 incorporated 2021 in Karnataka software services platform cloud.",
+          publishedDate: null,
+        },
+      ],
+      {
+        targetIdentifier: "U62011KA2021PTC123456",
+        targetName: "Apex Technologies Pvt Ltd",
+        state: "Karnataka",
+        incorporationYear: 2021,
+      },
+    );
+
+    expect(filtered).toHaveLength(1);
+    expect(filtered[0].url).toBe("https://www.zaubacorp.com/exact");
+  });
+
+  it("verifies extracted financial numbers against raw snippets and drops fabricated rows", () => {
+    const brief = "Consolidated revenue was INR 1,62,990 crore and net profit was INR 26,713 crore in FY2025.";
+    const extracted = sanitizeExtraction(
+      {
+        identity: { name: "Infosys Limited" },
+        financials: {
+          summary: "",
+          dataNote: "",
+          years: [
+            { period: "FY2025", revenue: "INR 162,990 crore", profit: "INR 26,713 crore", basis: "consolidated", note: "", sourceIds: ["S1"] },
+            { period: "FY2024", revenue: "INR 999,888 crore", profit: "INR 77,666 crore", basis: "consolidated", note: "", sourceIds: ["S1"] },
+          ],
+          series: [
+            { period: "FY2025", metric: "revenue", value: 162990, unit: "INR crore", basis: "consolidated", sourceIds: ["S1"] },
+            { period: "FY2024", metric: "revenue", value: 999888, unit: "INR crore", basis: "consolidated", sourceIds: ["S1"] },
+          ],
+        },
+      },
+      [{ id: "S1", title: "AR", url: "https://example.com/ar", publisher: "example.com", date: null, kind: "annual-report", accessedAt: "2026-12-27", origin: "web" }],
+    );
+
+    const { verified, removedUnverifiedFinancials } = verifyExtractedFacts(extracted, brief);
+    expect(removedUnverifiedFinancials).toBe(1);
+    expect(verified.financials.years.map((y) => y.period)).toEqual(["FY2025"]);
+    expect(verified.financials.series.map((s) => s.period)).toEqual(["FY2025"]);
+  });
+
+  it("supports TTL expiry and bounded LRU eviction in TtlCache", () => {
+    const cache = new TtlCache<string>({ maxEntries: 10, ttlMs: 1_000 });
+    cache.set("a", "first", 100);
+    expect(cache.get("a", 500)).toBe("first");
+    expect(cache.get("a", 1_200)).toBeUndefined();
+
+    for (let i = 0; i < 12; i += 1) {
+      cache.set(`k${i}`, `v${i}`, 2_000);
+    }
+    expect(cache.size).toBe(10);
+    expect(cache.get("k0", 2_100)).toBeUndefined();
+    expect(cache.get("k11", 2_100)).toBe("v11");
   });
 });

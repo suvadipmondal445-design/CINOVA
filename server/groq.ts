@@ -340,9 +340,24 @@ async function callModelOnce(model: string, apiKey: string, options: GroqCallOpt
   };
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isTransientGroqError(error: unknown): boolean {
+  if (!(error instanceof GroqError)) return false;
+  if (error.code === "upstream_error" && /temporarily unavailable|could not reach|502|503|504/i.test(error.message)) {
+    return true;
+  }
+  if (error.code === "rate_limited" && error.retryAfterSeconds !== undefined && error.retryAfterSeconds <= 3) {
+    return true;
+  }
+  return false;
+}
+
 /**
- * Call Groq chat completions. Tries the fallback model only when the configured
- * model is not available and GROQ_MODEL was not set explicitly.
+ * Call Groq chat completions. Retries once on transient server/network errors
+ * (or very short 429 windows) and tries fallback models when configured.
  */
 export async function callGroq(options: GroqCallOptions, signal?: AbortSignal): Promise<GroqResult> {
   const config = getAiConfig();
@@ -358,13 +373,24 @@ export async function callGroq(options: GroqCallOptions, signal?: AbortSignal): 
   let lastError: unknown;
   for (let i = 0; i < models.length; i += 1) {
     const model = models[i];
-    try {
-      return await callModelOnce(model, config.apiKey, options, signal);
-    } catch (error) {
-      lastError = error;
-      const isLast = i === models.length - 1;
-      if (error instanceof GroqError && error.code === "model_not_found" && !isLast) continue;
-      throw error;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        return await callModelOnce(model, config.apiKey, options, signal);
+      } catch (error) {
+        lastError = error;
+        if (signal?.aborted) throw error;
+        if (attempt === 0 && isTransientGroqError(error)) {
+          const waitMs =
+            error instanceof GroqError && error.code === "rate_limited" && error.retryAfterSeconds
+              ? Math.min(error.retryAfterSeconds * 1000, 3_000)
+              : 450;
+          await sleep(waitMs);
+          continue;
+        }
+        const isLastModel = i === models.length - 1;
+        if (error instanceof GroqError && error.code === "model_not_found" && !isLastModel) break;
+        throw error;
+      }
     }
   }
   throw lastError instanceof Error ? lastError : new GroqError("upstream_error", "The AI service request failed.", { status: 502 });

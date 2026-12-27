@@ -22,7 +22,7 @@ import type {
   SourceKind,
 } from "../src/types/research";
 import { callGroq, GroqError, parseJsonFromModel } from "./groq.js";
-import { isWebSearchConfigured, searchWeb, type WebSearchResult } from "./tavily.js";
+import { extractWebPages, isWebSearchConfigured, searchWeb, type WebSearchResult } from "./tavily.js";
 import { chunkText } from "./retrieval.js";
 
 // ---------------------------------------------------------------------------
@@ -194,6 +194,54 @@ export type PlaceholderBucket = "identity" | "business" | "financials" | "direct
 export interface PlaceholderQueryPlan {
   bucket: PlaceholderBucket;
   query: string;
+  includeDomains?: string[];
+  searchDepth?: "basic" | "advanced";
+}
+
+export const REGISTRY_DOMAINS = [
+  "zaubacorp.com",
+  "tofler.in",
+  "instafinancials.com",
+  "cleartax.in",
+  "indiafilings.com",
+  "mca.gov.in",
+  "thecompanycheck.com",
+  "falconebiz.com",
+];
+
+export const FINANCIAL_DOMAINS = [
+  "screener.in",
+  "bseindia.com",
+  "nseindia.com",
+  "moneycontrol.com",
+  "trendlyne.com",
+  "tickertape.in",
+  "tofler.in",
+  "zaubacorp.com",
+];
+
+export const NEWS_DOMAINS = [
+  "economictimes.indiatimes.com",
+  "business-standard.com",
+  "livemint.com",
+  "cnbctv18.com",
+  "financialexpress.com",
+  "thehindubusinessline.com",
+  "reuters.com",
+  "bseindia.com",
+  "nseindia.com",
+];
+
+/** Extract the core brand name by stripping trailing Indian legal suffixes. */
+export function extractCoreBrandName(legalName: string): string {
+  const cleaned = legalName
+    .replace(
+      /\s+(?:OPC\s+Private\s+Limited|Private\s+Limited|Pvt\.?\s*Ltd\.?|Limited\s+Liability\s+Partnership|Limited|Ltd\.?|LLP)\s*$/i,
+      "",
+    )
+    .replace(/[.,;:\s]+$/, "")
+    .trim();
+  return cleaned.length >= 3 ? cleaned : legalName.trim();
 }
 
 const MAX_EVIDENCE_BRIEF_CHARS = 10_800;
@@ -367,34 +415,44 @@ export function buildIdentityQuery(query: string, decoded: DecodedIdentifier | n
 
 /** Build parallel Stage 2 searches covering every report placeholder section. */
 export function buildTargetedQueries(searchName: string, identifier: string | null): PlaceholderQueryPlan[] {
-  const cleanName = searchName.trim();
-  const quoted = cleanName.length > 0 && cleanName.length <= 80 && !cleanName.includes('"')
-    ? `"${cleanName}"`
-    : cleanName;
-  const idPart = identifier && !cleanName.toUpperCase().includes(identifier.toUpperCase())
+  const legalName = searchName.trim();
+  const brandName = extractCoreBrandName(legalName);
+  const quotedLegal = legalName.length > 0 && legalName.length <= 80 && !legalName.includes('"')
+    ? `"${legalName}"`
+    : legalName;
+  const quotedBrand = brandName.length > 0 && brandName.length <= 80 && !brandName.includes('"')
+    ? `"${brandName}"`
+    : brandName;
+  const idPart = identifier && !legalName.toUpperCase().includes(identifier.toUpperCase())
     ? ` ${identifier}`
     : "";
 
   return [
     {
       bucket: "identity",
-      query: `${quoted}${idPart} MCA incorporation date ROC registered office address status website`,
+      query: `${quotedLegal}${idPart} MCA incorporation date ROC registered office address status website`,
+      includeDomains: REGISTRY_DOMAINS,
+      searchDepth: "advanced",
     },
     {
       bucket: "business",
-      query: `${quoted} India company overview what it does products services business model industry`,
+      query: `${quotedBrand} India company overview what it does products services business model industry`,
     },
     {
       bucket: "financials",
-      query: `${quoted} revenue net profit FY2025 FY2024 FY2023 annual report crore standalone consolidated`,
+      query: `${quotedBrand} revenue net profit FY2025 FY2024 FY2023 annual report crore standalone consolidated`,
+      includeDomains: FINANCIAL_DOMAINS,
+      searchDepth: "advanced",
     },
     {
       bucket: "directors",
-      query: `${quoted}${idPart} directors board management CEO managing director designated partners`,
+      query: `${quotedLegal}${idPart} directors board management CEO managing director designated partners`,
+      includeDomains: REGISTRY_DOMAINS,
     },
     {
       bucket: "history",
-      query: `${quoted} history key developments expansion acquisition corporate filings BSE NSE news risk`,
+      query: `${quotedBrand} India expansion acquisition merger filings announcements news risk`,
+      includeDomains: NEWS_DOMAINS,
     },
   ];
 }
@@ -451,6 +509,189 @@ export function buildGapFillQueries(
     });
   }
   return plans.slice(0, 2);
+}
+
+export interface DisambiguationContext {
+  targetIdentifier?: string | null;
+  targetName?: string | null;
+  state?: string | null;
+  incorporationYear?: number | null;
+}
+
+const NAME_STOP_TOKENS = new Set([
+  "india", "indian", "private", "limited", "pvt", "ltd", "llp", "company", "services",
+  "solutions", "technologies", "technology", "enterprises", "industries", "holdings",
+  "group", "corp", "corporation", "and", "the", "of", "for", "opc",
+]);
+
+function significantTokens(text: string): Set<string> {
+  return new Set(
+    text
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, " ")
+      .split(/\s+/)
+      .filter((t) => t.length >= 3 && !NAME_STOP_TOKENS.has(t)),
+  );
+}
+
+function jaccardSimilarity(a: Set<string>, b: Set<string>): number {
+  if (a.size === 0 || b.size === 0) return 0;
+  let intersection = 0;
+  for (const token of a) {
+    if (b.has(token)) intersection += 1;
+  }
+  return intersection / (a.size + b.size - intersection);
+}
+
+/**
+ * Filter out wrong-company namesake snippets (containing a different valid CIN),
+ * rank results by match strength & domain authority, and drop near-duplicate text
+ * copied across multiple registry mirror sites.
+ */
+export function scoreAndFilterResults(
+  results: WebSearchResult[],
+  context: DisambiguationContext = {},
+): WebSearchResult[] {
+  const targetId = context.targetIdentifier ? normalizeIdentifier(context.targetIdentifier) : null;
+  const targetIsCin = Boolean(targetId && /^[LU]\d{5}[A-Z]{2}\d{4}[A-Z]{3}\d{6}$/.test(targetId));
+  const brandTokens = context.targetName ? significantTokens(extractCoreBrandName(context.targetName)) : new Set<string>();
+  const stateLower = context.state?.toLowerCase() ?? null;
+  const yearStr = context.incorporationYear ? String(context.incorporationYear) : null;
+
+  const scored: Array<{ result: WebSearchResult; score: number; fingerprint: Set<string> }> = [];
+
+  for (const result of results) {
+    const title = result.title ?? "";
+    const content = result.content ?? "";
+    const url = result.url ?? "";
+    const hay = `${title} ${content} ${url}`;
+    const hayUpper = hay.toUpperCase();
+    const hayLower = hay.toLowerCase();
+
+    let score = 0;
+    const hasTargetId = Boolean(targetId && hayUpper.includes(targetId));
+
+    // Reject snippets clearly belonging to a DIFFERENT company CIN (namesake protection).
+    if (targetIsCin && !hasTargetId) {
+      const foundCins = hayUpper.match(/\b[LU]\d{5}[A-Z]{2}\d{4}[A-Z]{3}\d{6}\b/g) ?? [];
+      const hasConflictingCin = foundCins.some((cin) => cin !== targetId && decodeIdentifier(cin, 1).valid);
+      if (hasConflictingCin) continue;
+    }
+
+    if (hasTargetId) score += 12;
+
+    if (brandTokens.size > 0) {
+      const resultTokens = significantTokens(`${title} ${content}`);
+      let hits = 0;
+      for (const token of brandTokens) {
+        if (resultTokens.has(token)) hits += 1;
+      }
+      if (hits > 0) {
+        score += Math.round((hits / brandTokens.size) * 8);
+      } else if (!hasTargetId) {
+        // Strongly penalize snippets that mention neither the target ID nor brand tokens.
+        score -= 4;
+      }
+    }
+
+    if (stateLower && hayLower.includes(stateLower)) score += 2;
+    if (yearStr && hay.includes(yearStr)) score += 2;
+
+    const kind = classifySourceKind(url, title);
+    if (kind === "mca") score += 6;
+    else if (kind === "stock-exchange") score += 5;
+    else if (kind === "annual-report") score += 5;
+    else if (kind === "financial-news") score += 3;
+    else if (kind === "company-database") score += 3;
+    if (/screener\.in|trendlyne\.com|tickertape\.in/i.test(url)) score += 4;
+
+    if (score < -2) continue;
+
+    // Build a token fingerprint for near-duplicate detection across mirror sites.
+    const fingerprint = new Set(
+      content
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]/g, " ")
+        .split(/\s+/)
+        .filter((t) => t.length >= 4)
+        .slice(0, 45),
+    );
+    scored.push({ result, score, fingerprint });
+  }
+
+  scored.sort((a, b) => b.score - a.score);
+
+  const kept: WebSearchResult[] = [];
+  const keptFingerprints: Set<string>[] = [];
+  for (const item of scored) {
+    const isNearDuplicate =
+      item.fingerprint.size >= 8 &&
+      keptFingerprints.some((fp) => jaccardSimilarity(item.fingerprint, fp) >= 0.85);
+    if (isNearDuplicate) continue;
+    kept.push(item.result);
+    keptFingerprints.push(item.fingerprint);
+  }
+  return kept;
+}
+
+/**
+ * Deterministic post-extraction verifier: removes any financial-year row whose
+ * numeric revenue/profit values never appear in the raw evidence brief (even
+ * after normalizing Indian/US commas), preventing hallucinated figures.
+ */
+export function verifyExtractedFacts(
+  extracted: SanitizedExtraction,
+  brief: string,
+): { verified: SanitizedExtraction; removedUnverifiedFinancials: number } {
+  if (!brief || extracted.financials.years.length === 0) {
+    return { verified: extracted, removedUnverifiedFinancials: 0 };
+  }
+
+  const normalizedBriefDigits = brief.replace(/,/g, "").replace(/\s+/g, " ");
+  const extractNumbers = (value: string | null): string[] => {
+    if (!value) return [];
+    return (value.match(/\d[\d,]*(?:\.\d+)?/g) ?? [])
+      .map((num) => num.replace(/,/g, ""))
+      .filter((num) => num.length >= 2); // ignore tiny numbers like single digits / ratios
+  };
+
+  let removed = 0;
+  const keptYears: FinancialYear[] = [];
+  for (const year of extracted.financials.years) {
+    const nums = [...extractNumbers(year.revenue), ...extractNumbers(year.profit)];
+    if (nums.length === 0) {
+      keptYears.push(year);
+      continue;
+    }
+    const anyMatches = nums.some((num) => normalizedBriefDigits.includes(num));
+    if (anyMatches) {
+      keptYears.push(year);
+    } else {
+      removed += 1;
+    }
+  }
+
+  const keptSeries: FinancialPoint[] = extracted.financials.series.filter((point) => {
+    const numStr = String(point.value);
+    const intPart = numStr.split(".")[0];
+    return intPart.length < 2 || normalizedBriefDigits.includes(numStr) || normalizedBriefDigits.includes(intPart);
+  });
+
+  if (removed === 0 && keptSeries.length === extracted.financials.series.length) {
+    return { verified: extracted, removedUnverifiedFinancials: 0 };
+  }
+
+  return {
+    verified: {
+      ...extracted,
+      financials: {
+        ...extracted.financials,
+        years: keptYears,
+        series: keptSeries,
+      },
+    },
+    removedUnverifiedFinancials: removed,
+  };
 }
 
 /**
@@ -1622,18 +1863,20 @@ export async function runWebResearch(inputs: ResearchInputs): Promise<CompanyRes
     const allResults: WebSearchResult[] = [];
     const isIdQuery = Boolean(inputs.decoded?.valid && (inputs.decoded.type === "CIN" || inputs.decoded.type === "LLPIN"));
 
-    // Stage 1: Identity lookup FIRST (especially critical when query is a CIN/LLPIN).
+    // Stage 1: Registry-targeted identity lookup FIRST for CIN/LLPIN (high precision).
     const identityQuery = buildIdentityQuery(inputs.query, inputs.decoded);
     let stage1Results = await searchWeb(identityQuery, {
       maxResults: 6,
       chunksPerSource: 2,
       maxContentChars: 900,
+      searchDepth: isIdQuery ? "advanced" : "basic",
+      includeDomains: isIdQuery ? REGISTRY_DOMAINS : undefined,
       timeoutMs: 12_000,
     });
     searchesRun += 1;
 
-    // Retry unquoted if the quoted CIN/LLPIN/name query returned no snippets.
-    if (stage1Results.length === 0 && elapsedMs() < 12_000) {
+    // Fallback to unquoted open-web search if registry search returned no matches.
+    if (stage1Results.length === 0 && elapsedMs() < 14_000) {
       const fallbackQuery = isIdQuery
         ? `${inputs.decoded!.normalized} company India`
         : `${inputs.query.trim()} India company CIN`;
@@ -1683,6 +1926,8 @@ export async function runWebResearch(inputs: ResearchInputs): Promise<CompanyRes
           maxResults: 5,
           chunksPerSource: 2,
           maxContentChars: 900,
+          searchDepth: plan.searchDepth ?? "basic",
+          includeDomains: plan.includeDomains,
           timeoutMs: 12_000,
         }).then((results) => ({ bucket: plan.bucket, results })),
       ),
@@ -1735,8 +1980,52 @@ export async function runWebResearch(inputs: ResearchInputs): Promise<CompanyRes
       }
     }
 
+    // Disambiguate (reject wrong-CIN namesakes), rank by relevance, and remove near-duplicates.
+    const disambiguationCtx: DisambiguationContext = {
+      targetIdentifier: resolvedDecoded?.valid ? resolvedDecoded.normalized : idToken,
+      targetName: resolvedName || (!isIdQuery ? inputs.query : null),
+      state: resolvedDecoded?.cin?.stateCode.state ?? null,
+      incorporationYear: resolvedDecoded?.cin?.incorporationYear.year ?? null,
+    };
+    const filteredBucketed = bucketed.map((group) => ({
+      bucket: group.bucket,
+      results: scoreAndFilterResults(group.results, disambiguationCtx),
+    }));
+
+    // Stage 2c: Best-effort deep extract on top 1–2 authoritative URLs when
+    // financials or directors still look thin (never throws, short timeout).
+    const filteredFlat = filteredBucketed.flatMap((g) => g.results);
+    const stillMissing = findMissingPlaceholders(filteredFlat);
+    if ((stillMissing.includes("financials") || stillMissing.includes("directors")) && elapsedMs() < 26_000) {
+      const extractCandidates = Array.from(
+        new Set(
+          filteredFlat
+            .filter((r) => /screener\.in|tofler\.in|zaubacorp\.com|instafinancials\.com/i.test(r.url))
+            .map((r) => r.url),
+        ),
+      ).slice(0, 2);
+      if (extractCandidates.length > 0) {
+        const extractedPages = await extractWebPages(extractCandidates, {
+          timeoutMs: 7_500,
+          maxCharsPerPage: 1_800,
+        });
+        if (extractedPages.length > 0) {
+          const targetBucket: PlaceholderBucket = stillMissing.includes("financials") ? "financials" : "directors";
+          filteredBucketed.unshift({
+            bucket: targetBucket,
+            results: extractedPages.map((page) => ({
+              title: `Extracted page — ${hostnameOf(page.url)}`,
+              url: page.url,
+              content: page.content,
+              publishedDate: null,
+            })),
+          });
+        }
+      }
+    }
+
     // Assemble balanced, deduplicated evidence inside Groq's token budget.
-    const evidence = assembleSectionedEvidence(bucketed, MAX_EVIDENCE_BRIEF_CHARS);
+    const evidence = assembleSectionedEvidence(filteredBucketed, MAX_EVIDENCE_BRIEF_CHARS);
     brief = evidence.brief;
     webSources = evidence.sources;
   } else {
@@ -1822,7 +2111,8 @@ export async function runWebResearch(inputs: ResearchInputs): Promise<CompanyRes
   });
 
   const parsed = parseJsonFromModel<unknown>(extraction.text);
-  const extracted = sanitizeExtraction(parsed, sources);
+  const sanitized = sanitizeExtraction(parsed, sources);
+  const { verified: extracted, removedUnverifiedFinancials } = verifyExtractedFacts(sanitized, evidence);
 
   const limitations = [
     SIGNATURE_LIMITATION,
@@ -1834,6 +2124,11 @@ export async function runWebResearch(inputs: ResearchInputs): Promise<CompanyRes
   if (extracted.droppedUnsourcedItems > 0) {
     limitations.push(
       `${extracted.droppedUnsourcedItems} extracted item(s) were removed because they had no valid source citation.`,
+    );
+  }
+  if (removedUnverifiedFinancials > 0) {
+    limitations.push(
+      `${removedUnverifiedFinancials} financial row(s) were removed because the numbers could not be verified verbatim in the retrieved source snippets.`,
     );
   }
   if (extracted.financials.series.length === 0) {

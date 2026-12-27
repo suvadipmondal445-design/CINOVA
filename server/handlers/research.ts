@@ -23,8 +23,11 @@ import {
   type InputDocument,
   type ResearchInputs,
 } from "../research.js";
+import { TtlCache, normalizeCacheKey } from "../cache.js";
 import { GroqError, getAiConfig } from "../groq.js";
-import type { ApiErrorCode } from "../../src/types/research";
+import type { ApiErrorCode, CompanyResearch } from "../../src/types/research";
+
+const webReportCache = new TtlCache<CompanyResearch>({ maxEntries: 80, ttlMs: 60 * 60 * 1000 });
 
 function mapGroqError(error: GroqError): { status: number; code: ApiErrorCode; message: string } {
   const status = researchErrorStatus(error);
@@ -130,11 +133,29 @@ export const researchHandler: ApiHandler = async (req) => {
     return errorResponse(400, "bad_request", "You selected document-only analysis, but no documents or text were provided.");
   }
 
+  const forceRefresh = body.forceRefresh === true;
+  const cacheable = modeRequested === "web" && !hasDocuments;
+  const cacheKey = normalizeCacheKey(decoded?.valid ? decoded.normalized : effectiveQuery);
+
+  if (cacheable && !forceRefresh) {
+    const cached = webReportCache.get(cacheKey);
+    if (cached) {
+      return jsonResponse(200, {
+        ok: true,
+        report: cached,
+        notice: cached.notices[0] ?? "Loaded recent research result from cache.",
+      });
+    }
+  }
+
   try {
     const report =
       modeRequested === "supplied"
         ? await runSuppliedResearch(inputs)
         : await runWebResearch(inputs);
+    if (cacheable && report.sources.length > 0 && report.identity.name) {
+      webReportCache.set(cacheKey, report);
+    }
     return jsonResponse(200, { ok: true, report, notice: report.notices[0] ?? null });
   } catch (error) {
     if (error instanceof GroqError) {

@@ -8,6 +8,7 @@
 import { GroqError } from "./groq.js";
 
 const SEARCH_URL = "https://api.tavily.com/search";
+const EXTRACT_URL = "https://api.tavily.com/extract";
 const DEFAULT_TIMEOUT_MS = 20_000;
 
 export interface WebSearchResult {
@@ -27,6 +28,13 @@ interface TavilyResponse {
   }>;
 }
 
+interface TavilyExtractResponse {
+  results?: Array<{
+    url?: string;
+    raw_content?: string | null;
+  }>;
+}
+
 export function isWebSearchConfigured(): boolean {
   return (process.env.TAVILY_API_KEY ?? "").trim().length > 0;
 }
@@ -37,6 +45,49 @@ export interface SearchWebOptions {
   searchDepth?: "basic" | "advanced";
   chunksPerSource?: number;
   maxContentChars?: number;
+  includeDomains?: string[];
+  excludeDomains?: string[];
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function fetchTavilyWithRetry(
+  url: string,
+  apiKey: string,
+  payload: Record<string, unknown>,
+  timeoutMs: number,
+): Promise<Response> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      if (attempt === 0 && response.status >= 500) {
+        await sleep(350);
+        continue;
+      }
+      return response;
+    } catch (error) {
+      clearTimeout(timer);
+      lastError = error;
+      const isAbort = error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError");
+      if (isAbort || attempt === 1) throw error;
+      await sleep(350);
+    }
+  }
+  throw lastError ?? new Error("Web search request failed.");
 }
 
 /**
@@ -56,32 +107,28 @@ export async function searchWeb(
   const chunksPerSource = Math.min(Math.max(Math.round(options.chunksPerSource ?? 1), 1), 3);
   const maxContentChars = Math.min(Math.max(Math.round(options.maxContentChars ?? 800), 200), 2000);
   const searchDepth = options.searchDepth === "advanced" ? "advanced" : "basic";
-
-  const controller = new AbortController();
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  const requestBody: Record<string, unknown> = {
+    query,
+    topic: "general",
+    search_depth: searchDepth,
+    max_results: maxResults,
+    chunks_per_source: chunksPerSource,
+    include_answer: false,
+    include_raw_content: false,
+  };
+  if (options.includeDomains && options.includeDomains.length > 0) {
+    requestBody.include_domains = options.includeDomains;
+  }
+  if (options.excludeDomains && options.excludeDomains.length > 0) {
+    requestBody.exclude_domains = options.excludeDomains;
+  }
 
   let response: Response;
   try {
-    response = await fetch(SEARCH_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        query,
-        topic: "general",
-        search_depth: searchDepth,
-        max_results: maxResults,
-        chunks_per_source: chunksPerSource,
-        include_answer: false,
-        include_raw_content: false,
-      }),
-      signal: controller.signal,
-    });
+    response = await fetchTavilyWithRetry(SEARCH_URL, apiKey, requestBody, timeoutMs);
   } catch (error) {
-    clearTimeout(timer);
     if (error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError")) {
       throw new GroqError("timeout", "Web search took too long. Please try again.", { status: 504, cause: error });
     }
@@ -90,7 +137,6 @@ export async function searchWeb(
       cause: error,
     });
   }
-  clearTimeout(timer);
 
   let payload: TavilyResponse | null = null;
   try {
@@ -131,4 +177,42 @@ export async function searchWeb(
     if (results.length >= maxResults) break;
   }
   return results;
+}
+
+/**
+ * Best-effort page content extraction for 1–2 high-value authoritative URLs
+ * (e.g. a matched registry or screener page) when search snippets are thin.
+ * Never throws: returns an empty array if extraction fails or times out.
+ */
+export async function extractWebPages(
+  urls: string[],
+  options: { timeoutMs?: number; maxCharsPerPage?: number } = {},
+): Promise<Array<{ url: string; content: string }>> {
+  const apiKey = (process.env.TAVILY_API_KEY ?? "").trim();
+  const cleanUrls = urls.filter((url) => /^https?:\/\//i.test(url)).slice(0, 2);
+  if (!apiKey || cleanUrls.length === 0) return [];
+
+  const maxChars = Math.min(Math.max(Math.round(options.maxCharsPerPage ?? 1_800), 400), 3_500);
+  const timeoutMs = options.timeoutMs ?? 8_000;
+
+  try {
+    const response = await fetchTavilyWithRetry(
+      EXTRACT_URL,
+      apiKey,
+      { urls: cleanUrls, format: "text" },
+      timeoutMs,
+    );
+    if (!response.ok) return [];
+    const payload = (await response.json()) as TavilyExtractResponse;
+    const output: Array<{ url: string; content: string }> = [];
+    for (const item of payload?.results ?? []) {
+      const url = (item.url ?? "").trim();
+      const content = (item.raw_content ?? "").replace(/\s+/g, " ").trim();
+      if (!url || content.length < 80) continue;
+      output.push({ url, content: content.slice(0, maxChars) });
+    }
+    return output;
+  } catch {
+    return [];
+  }
 }

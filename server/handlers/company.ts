@@ -12,15 +12,20 @@ import {
   DATA_GOV_MASTER_URL,
   MCA_FIND_LLPIN_URL,
   MCA_MASTER_DATA_URL,
+  REGISTRY_DOMAINS,
   buildIdentityQuery,
   buildWebSources,
   decodeIfIdentifier,
   extractCompanyIdentityFromResults,
   identityFromDecode,
+  scoreAndFilterResults,
 } from "../research.js";
+import { TtlCache, normalizeCacheKey } from "../cache.js";
 import { callGroq, GroqError, getAiConfig } from "../groq.js";
 import { isWebSearchConfigured, searchWeb } from "../tavily.js";
-import type { CompanyIdentity, OfficialLink } from "../../src/types/research";
+import type { CompanyIdentity, CompanyResponse, OfficialLink } from "../../src/types/research";
+
+const identityCache = new TtlCache<CompanyResponse>({ maxEntries: 300, ttlMs: 6 * 60 * 60 * 1000 });
 
 const OFFICIAL_LINKS: OfficialLink[] = [
   { label: "MCA master data search (company / LLP records)", url: MCA_MASTER_DATA_URL },
@@ -107,6 +112,13 @@ export const companyHandler: ApiHandler = async (req) => {
   const baseIdentity = identityFromDecode(decoded);
   const config = getAiConfig();
   const useSearchApi = isWebSearchConfigured();
+  const forceRefresh = body.forceRefresh === true;
+  const cacheKey = normalizeCacheKey(decoded?.valid ? decoded.normalized : subject);
+
+  if (!forceRefresh) {
+    const cached = identityCache.get(cacheKey);
+    if (cached) return jsonResponse(200, cached);
+  }
 
   // If neither AI nor web search is configured, return local decoding + MCA links.
   if (!config.available && !useSearchApi) {
@@ -156,13 +168,16 @@ export const companyHandler: ApiHandler = async (req) => {
 
   try {
     if (useSearchApi) {
+      const isIdQuery = Boolean(decoded?.valid && (decoded.type === "CIN" || decoded.type === "LLPIN"));
       let results = await searchWeb(buildIdentityQuery(subject, decoded), {
         maxResults: 6,
         chunksPerSource: 2,
         maxContentChars: 900,
+        searchDepth: isIdQuery ? "advanced" : "basic",
+        includeDomains: isIdQuery ? REGISTRY_DOMAINS : undefined,
         timeoutMs: 14_000,
       });
-      // Retry unquoted if the quoted CIN/LLPIN query returned zero matches.
+      // Fallback to unquoted open-web search if registry search returned zero matches.
       if (results.length === 0) {
         const fallbackQuery = decoded?.valid
           ? `${decoded.normalized} company India`
@@ -178,11 +193,18 @@ export const companyHandler: ApiHandler = async (req) => {
       searchNameHint = extracted.name;
       discoveredCin = extracted.cin;
       discoveredLlpin = extracted.llpin;
-      searchEvidence = results
+      const filteredResults = scoreAndFilterResults(results, {
+        targetIdentifier: decoded?.valid ? decoded.normalized : (discoveredCin ?? discoveredLlpin),
+        targetName: searchNameHint ?? (!isIdQuery ? subject : null),
+        state: decoded?.cin?.stateCode.state ?? null,
+        incorporationYear: decoded?.cin?.incorporationYear.year ?? null,
+      });
+      const usableResults = filteredResults.length > 0 ? filteredResults : results;
+      searchEvidence = usableResults
         .map((item, index) => `[${index + 1}] ${item.title} — ${item.url}\n${item.content}`)
         .join("\n\n")
         .slice(0, 6000);
-      searchSources = results.map((item) => ({ uri: item.url, title: item.title }));
+      searchSources = usableResults.map((item) => ({ uri: item.url, title: item.title }));
     }
 
     let parsed: Partial<CompanyIdentity> = {};
@@ -258,7 +280,7 @@ export const companyHandler: ApiHandler = async (req) => {
     };
 
     const found = Boolean(identity.name || sources.length > 0);
-    return jsonResponse(200, {
+    const responsePayload: CompanyResponse = {
       ok: true,
       aiAvailable: config.available,
       decoded: effectiveDecoded,
@@ -270,7 +292,11 @@ export const companyHandler: ApiHandler = async (req) => {
         (found
           ? "Identity information is from public sources. Verify on MCA before relying on it."
           : "No company match found in public sources. Check the spelling, or provide company documents for analysis."),
-    });
+    };
+    if (identity.name) {
+      identityCache.set(cacheKey, responsePayload);
+    }
+    return jsonResponse(200, responsePayload);
   } catch (error) {
     if (error instanceof GroqError) {
       let status = 502;
