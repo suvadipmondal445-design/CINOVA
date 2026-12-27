@@ -1058,10 +1058,11 @@ export function buildFallbackReport(args: FallbackArgs): CompanyResearch {
 // AI research flows
 // ---------------------------------------------------------------------------
 
-// Structured extraction runs on Qwen 3.8 27B. It supports strict JSON Schema
-// output, and Groq rate limits are per model, so step 1 (browser search on
-// gpt-oss-120b) and step 2 (extraction) do not share one token budget.
-// GROQ_MODEL overrides this.
+// Groq rate limits are per model, so each research step uses a different
+// model bucket: browser search on gpt-oss-20b, extraction on Qwen 3.8 27B
+// (strict JSON Schema). Chat and identity lookup keep gpt-oss-120b.
+// GROQ_MODEL overrides all of these.
+const BROWSER_MODEL = "openai/gpt-oss-20b";
 const EXTRACTION_MODEL = "qwen/qwen3.8-27b";
 
 function combineSuppliedEvidence(inputs: ResearchInputs, sources: ResearchSource[]): string {
@@ -1123,6 +1124,7 @@ export async function runWebResearch(inputs: ResearchInputs): Promise<CompanyRes
   const grounded = await callGroq({
     prompt: buildGroundedPrompt(inputs),
     useWebSearch: true,
+    model: BROWSER_MODEL,
     temperature: 0.2,
     maxOutputTokens: 2560,
     timeoutMs: 27_000,
