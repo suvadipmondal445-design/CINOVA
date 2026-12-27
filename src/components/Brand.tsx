@@ -17,13 +17,13 @@ export function Brand({ compact = false, className = "" }: BrandProps) {
         <span className="font-display text-2xl leading-none text-[#0d0d0d]">C</span>
         <span className="cinova-brand-dot absolute -right-1.5 -top-1.5 h-3.5 w-3.5 rounded-full border-2 border-ink bg-hero-blue" />
       </span>
-      <span className="flex flex-col leading-none">
-        <span className="font-display text-[2rem] tracking-wide text-foreground">
+      <span className="flex flex-col justify-center leading-none">
+        <span className="font-display text-[2rem] leading-[0.9] tracking-wide text-foreground">
           CINOVA
           <span className="ml-1 inline-block h-2 w-2 -translate-y-2 rounded-full bg-primary" aria-hidden="true" />
         </span>
         {!compact && (
-          <span className="mt-0.5 font-body text-[9.5px] font-bold uppercase tracking-[0.2em] text-muted-foreground">
+          <span className="mt-1 whitespace-nowrap font-body text-[9px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
             Decode. Discover. Understand.
           </span>
         )}

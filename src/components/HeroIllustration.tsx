@@ -34,11 +34,20 @@ export function HeroIllustration({ className = "" }: { className?: string }) {
 
       {/* Speech bubble */}
       <g className="cinova-svg-float" style={{ animationDelay: "-1.4s" }}>
-      <g transform="rotate(-3 170 112)">
-        <rect x="42" y="88" width="250" height="52" rx="14" fill="#ffffff" stroke="#0d0d0d" strokeWidth="5" />
+      <g transform="rotate(-3 192 114)">
+        <rect x="42" y="88" width="300" height="52" rx="14" fill="#ffffff" stroke="#0d0d0d" strokeWidth="5" />
         <path d="M96 139 L86 160 L122 139 Z" fill="#ffffff" stroke="#0d0d0d" strokeWidth="5" />
         <rect x="91" y="134" width="34" height="10" fill="#ffffff" />
-        <text x="58" y="122" fontFamily="Outfit, sans-serif" fontWeight="700" fontSize="17" fill="#0d0d0d">
+        <text
+          x="192"
+          y="114"
+          textAnchor="middle"
+          dominantBaseline="central"
+          fontFamily="Outfit, sans-serif"
+          fontWeight="700"
+          fontSize="16"
+          fill="#0d0d0d"
+        >
           Decode. Discover. Understand.
         </text>
       </g>
