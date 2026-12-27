@@ -114,7 +114,7 @@ export function Copilot({ report }: CopilotProps) {
     if (!aiEnabled) {
       toast({
         title: "CINOVA Copilot is unavailable",
-        description: "The Groq API is not configured on the server. The CIN & LLPIN decoder still works without AI.",
+        description: "The AI service is not configured on the server. The CIN & LLPIN decoder still works without AI.",
         variant: "destructive",
       });
       return;
@@ -327,10 +327,10 @@ export function Copilot({ report }: CopilotProps) {
           {!aiEnabled && (
             <Alert className="rounded-none border-2 border-ink bg-hero-yellow/30">
               <AlertCircle className="h-4 w-4" aria-hidden="true" />
-              <AlertTitle>Copilot is unavailable without Groq</AlertTitle>
+              <AlertTitle>Copilot is unavailable without an AI key</AlertTitle>
               <AlertDescription className="text-xs">
-                This report was created without AI research because GROQ_API_KEY is not configured on the
-                server. The CIN &amp; LLPIN decoder works fully without AI. Add GROQ_API_KEY in the server
+                This report was created without AI research because the AI service is not configured on the
+                server. The CIN &amp; LLPIN decoder works fully without AI. Add the AI service key in the server
                 environment variables to enable Copilot.
               </AlertDescription>
             </Alert>
@@ -417,7 +417,7 @@ export function Copilot({ report }: CopilotProps) {
                     <p className="font-bold text-destructive">CINOVA Copilot could not answer</p>
                     <p className="mt-1">{message.error}</p>
                     <p className="mt-1 text-xs text-muted-foreground">
-                      Ask again in a moment, or check that GROQ_API_KEY is configured on the server. The decoder
+                      Ask again in a moment, or check that the AI service is configured on the server. The decoder
                       is not affected.
                     </p>
                   </div>
@@ -527,7 +527,7 @@ export function Copilot({ report }: CopilotProps) {
                   void sendQuestion(draft);
                 }
               }}
-              placeholder={aiEnabled ? `Ask about ${companyName}…` : "Copilot needs GROQ_API_KEY on the server"}
+              placeholder={aiEnabled ? `Ask about ${companyName}…` : "Copilot needs an AI key on the server"}
               aria-label="Message CINOVA Copilot"
               rows={2}
               maxLength={2000}

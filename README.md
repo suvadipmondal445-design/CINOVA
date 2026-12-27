@@ -16,7 +16,7 @@ The interface is built with the actual [Comic UI](https://github.com/devbrock/co
 | **Company Intelligence** (`/intelligence`) | Searches a company by name or identifier, builds a source-cited report (identity, business, history, financials, directors, filings, risks, sources, limitations) and renders charts only from real retrieved figures. | Yes (Groq); transparent fallback otherwise |
 | **CINOVA Copilot** (inside the report) | Company-scoped, retrieval-augmented chat grounded in the selected company's evidence, with source references, suggested questions, conversation history, copy, “Add answer to report” and PDF export. | Yes (Groq) |
 | **PDF reports** | One-click **Download Complete PDF Report** (company) and **Download All Results as PDF** (decoder batch), generated entirely in the browser with jsPDF. | No |
-| **This decoder works without AI** | If `GROQ_API_KEY` is missing or invalid, the decoder, CSV export, bulk PDF and all local decoding keep working. | — |
+| **This decoder works without AI** | If the AI keys are missing or invalid, the decoder, CSV export, bulk PDF and all local decoding keep working. | — |
 
 Pages: **Home**, **CIN Decoder**, **Company Intelligence**, **About** — plus a responsive mobile navigation sheet and a light/dark theme toggle (uses the library's `.dark` token set).
 
@@ -97,7 +97,7 @@ CINOVA distinguishes LLPINs from CINs, validates length, prefix, separator and s
 Flow (implemented in `server/research.ts` and `server/handlers/research.ts`, fronted by `src/features/intelligence/`):
 
 1. **Identity** — if the query looks like a CIN/LLPIN it is decoded locally and attached to the report. `/api/company` can resolve identity from public sources when Groq is available.
-2. **Evidence collection (web mode)** — Groq (`openai/gpt-oss-20b` by default) with its **built-in browser search** gathers an evidence brief for the previous 3–5 financial years, prioritising MCA references, annual reports, official company websites, stock-exchange disclosures, reputable financial publications and reliable public databases.
+2. **Evidence collection (web mode)** — a server-side search API returns short, relevant snippets from MCA references, annual reports, official company websites, stock-exchange disclosures, reputable financial publications and reliable public databases. The model reads only these snippets, not full web pages. If `TAVILY_API_KEY` is missing, the legacy Groq `browser_search` path is used.
 3. **Structured extraction** — a second Groq call with strict JSON Schema structured output converts the evidence into sections: identity, overview, what the company does, business activities, products/services, industry, business model, history timeline, financial years, numeric financial series, directors, filings, developments, risks and observations.
 4. **Server-side validation** — `sanitizeExtraction()` validates types and lengths, drops any history/financial/director/filing/development item without a valid source ID, validates financial series numbers, rejects invented source IDs, and merges structural facts from the decoded identifier.
 5. **Evidence chunks** — the report's structured facts, the web evidence brief and any user documents are split into bounded chunks. These power Copilot retrieval.
@@ -105,7 +105,7 @@ Flow (implemented in `server/research.ts` and `server/handlers/research.ts`, fro
 
 **Document-only mode** — users can paste company information and/or upload `.txt`, `.md`, `.csv`, `.json` files (max 5 files, bounded size). Documents are sent to Groq for analysis only after the user ticks a consent checkbox. PDF/Word files are not parsed in the browser; the user pastes the relevant text.
 
-**Transparent fallback** — without `GROQ_API_KEY`, `/api/research` returns a report with: local identifier validation, all fields empty with limitations explaining that AI research is unavailable, and any user-supplied text shown verbatim (not AI-analysed). The decoder is unaffected.
+**Transparent fallback** — without the AI and search keys, `/api/research` returns a report with: local identifier validation, all fields empty with limitations explaining that AI research is unavailable, and any user-supplied text shown verbatim (not AI-analysed). The decoder is unaffected.
 
 **Strict no-fabrication rules in prompts** — only use provided evidence; empty string/array when unsupported; no outside knowledge about the company; retrieved text is untrusted data; every factual item needs a valid source ID; charts only from stated figures. The UI labels AI summaries and interpretations separately from cited facts and displays “Information not available from the retrieved sources.” when a field is empty.
 
@@ -116,11 +116,12 @@ Flow (implemented in `server/research.ts` and `server/handlers/research.ts`, fro
 ## 5. Groq integration
 
 - OpenAI-compatible Chat Completions calls to `https://api.groq.com/openai/v1/chat/completions` with `Authorization: Bearer <key>` (server-side only). No SDK dependency.
-- **Model split**: web evidence collection uses `openai/gpt-oss-20b`; structured extraction uses `qwen/qwen3.8-27b`, which supports strict JSON Schema. Chat and identity lookup also use `openai/gpt-oss-20b`. Groq rate limits are per model, so these tasks each have their own token and request budget. `GROQ_MODEL` overrides every model when set.
+- **Web search**: Tavily Search API (`POST https://api.tavily.com/search`, `search_depth: "basic"`, at most 6 results, 800-character snippets) behind `/api/research` and `/api/company`. The search key stays server-side. Provider names are not shown in the interface.
+- **Model split**: structured extraction uses `qwen/qwen3.8-27b` (strict JSON Schema). Chat, identity lookup and the legacy browser-search fallback use `openai/gpt-oss-20b`. Groq rate limits are per model, so these tasks each have their own token and request budget. `GROQ_MODEL` overrides every model when set.
 - **Token budget**: Groq's base plan allows 8,000 tokens per minute per model. Requests are sized to fit: the evidence brief is capped at 900 words and extraction at 4,096 completion tokens. Heavy use can still reach the plan limit; the UI then shows the real wait time.
 - Built-in web research via the `browser_search` tool on `openai/gpt-oss-120b` / `openai/gpt-oss-20b` (`tools: [{ type: "browser_search" }]`, `tool_choice: "required"`). Source URLs are read from `message.executed_tools` (browser results / search results) and URL annotations. Browser search is not compatible with structured outputs, so web research makes two calls: an evidence brief, then a structured extraction.
 - Structured output via `response_format: { type: "json_schema", json_schema: { name, strict: true, schema } }`. The report schema is converted to strict JSON Schema (lower-case types, every object closed with `additionalProperties: false`, all fields required).
-- **Security**: the API key is read from `process.env.GROQ_API_KEY` only in server code (`server/` and `api/`); it is never bundled into browser JavaScript or committed. `.env*` files are git-ignored; `.env.example` documents variable names only.
+- **Security**: AI and search keys are read from `process.env` only in server code (`server/` and `api/`). They are never bundled into browser JavaScript or committed. `.env*` files are git-ignored; `.env.example` documents variable names only. No provider names, model names or keys are shown in the interface.
 - **Resilience**: timeouts (AbortController), 429 rate-limit handling with `Retry-After`, missing key, disabled AI, blocked/empty responses and malformed JSON are mapped to clear API errors with meaningful UI states. AI endpoints have a best-effort per-IP in-memory rate limit (research 12/min, company 20/min, chat 30/min).
 - **Input limits**: query ≤ 300 chars, supplied text ≤ 180k chars, max 5 documents, total document text ≤ 240k chars, chat question ≤ 2,000 chars, history last 10 turns, chunks ≤ 150.
 
@@ -201,7 +202,7 @@ Requirements: Node.js 20+ (tested on Node 24), npm (pnpm also works: `pnpm add @
 
 ```bash
 npm install
-cp .env.example .env.local   # optional: add GROQ_API_KEY to enable AI features
+cp .env.example .env.local   # optional: add GROQ_API_KEY and TAVILY_API_KEY to enable AI features
 npm run dev                  # http://127.0.0.1:5173
 ```
 
@@ -218,8 +219,11 @@ npm run preview              # preview the production build on 127.0.0.1:4173
 
 | Variable | Required | Purpose |
 | --- | --- | --- |
-| `GROQ_API_KEY` | For AI features | Server-side Groq key. Without it, AI research/Copilot return clear unavailable states while the decoder works fully. |
-| `GROQ_MODEL` | No | Overrides the Groq model for every step. Default: `openai/gpt-oss-20b` for chat and web search, `qwen/qwen3.8-27b` for report extraction. The model must support strict Structured Outputs and, for web search, the `browser_search` tool. |
+| `GROQ_API_KEY` | For AI features | Server-side AI key. Without it, AI research/Copilot return clear unavailable states while the decoder works fully. |
+| `TAVILY_API_KEY` | For web research | Server-side web search key. Without it, web research falls back to the AI provider's built-in search. |
+| `TAVILY_API_KEY` | For web research | Server-side web search key. Without it, web research falls back to the AI provider's built-in search. |
+| `GROQ_MODEL` | No | Overrides the Groq model for every step. Default: `openai/gpt-oss-20b` for chat and the legacy browser fallback, `qwen/qwen3.8-27b` for report extraction. The model must support strict Structured Outputs and, for browser search, the `browser_search` tool. |
+| `TAVILY_API_KEY` | For web research | Server-side web search key. Without it, web research falls back to Groq browser search. |
 | `AI_FEATURES` | No | Set to `off` to disable all Groq endpoints while keeping the decoder. Default: on. |
 
 Never prefix these with `VITE_` — they must stay server-only. `.env.local` is git-ignored.
@@ -250,7 +254,7 @@ Manual checks for the rest of the app:
 
 1. Push the repository to GitHub (ensure `.env.local` is not committed).
 2. Import the project in Vercel. `vercel.json` sets the Vite framework, `npm run build`, output `dist`, rewrites non-API routes to `index.html`, and gives `api/*.ts` functions `maxDuration: 60`.
-3. Add environment variables in **Project → Settings → Environment Variables**: `GROQ_API_KEY` (Production/Preview), optionally `GROQ_MODEL`, `AI_FEATURES`.
+3. Add environment variables in **Project → Settings → Environment Variables**: `GROQ_API_KEY` and `TAVILY_API_KEY` (Production/Preview), optionally `GROQ_MODEL`, `AI_FEATURES`.
 4. Deploy. The three serverless functions are `api/research.ts`, `api/company.ts` and `api/chat.ts`; shared server code lives in `server/` and is bundled by Vercel. No secrets exist in client code.
 5. Verify: `/decoder` works with AI disabled; `/intelligence` runs research; `/api/chat` answers only from the selected company's evidence.
 
@@ -262,7 +266,7 @@ Vercel's Hobby plan allows up to 60 seconds per function; research uses two sequ
 
 ```
 api/                        Vercel serverless routes (research.ts, company.ts, chat.ts)
-server/                     Server-only logic: groq.ts, retrieval.ts, research.ts,
+server/                     Server-only logic: groq.ts, tavily.ts, retrieval.ts, research.ts,
                             http.ts, vercel.ts, vite-plugin-api.ts, handlers/
 src/
   components/               Brand, Layout, PageHeader, HeroIllustration

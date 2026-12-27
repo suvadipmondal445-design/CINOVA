@@ -52,7 +52,7 @@ export function getAiConfig(): AiConfig {
   if (features === "off" || features === "false" || features === "0") {
     return {
       available: false,
-      reason: "AI features are turned off by the AI_FEATURES setting.",
+      reason: "AI features are turned off in the server settings.",
       apiKey: "",
       models: [],
       defaultModel: "",
@@ -64,7 +64,7 @@ export function getAiConfig(): AiConfig {
   if (!apiKey) {
     return {
       available: false,
-      reason: "GROQ_API_KEY is not configured on the server.",
+      reason: "The AI service key is not configured on the server.",
       apiKey: "",
       models,
       defaultModel: models[0],
@@ -284,17 +284,17 @@ async function callModelOnce(model: string, apiKey: string, options: GroqCallOpt
             : `Try again in about ${waitSeconds} seconds`;
       throw new GroqError(
         "rate_limited",
-        `${waitText}. The Groq plan's request or token limit is reached. The decoder still works without AI.`,
+        `${waitText}. The AI service limit is reached. The decoder still works without AI.`,
         { status: 429, retryAfterSeconds: waitSeconds },
       );
     }
     if (response.status === 404 || /model_not_found|does not exist|decommissioned|model .*not available/i.test(apiMessage)) {
-      throw new GroqError("model_not_found", `The configured Groq model "${model}" is not available. Check GROQ_MODEL.`, {
+      throw new GroqError("model_not_found", "The configured AI model is not available. Check the server settings.", {
         status: 502,
       });
     }
     if (response.status === 401 || response.status === 403 || /invalid api key|api key/i.test(apiMessage)) {
-      throw new GroqError("upstream_error", "The AI service rejected the server's API key. Check GROQ_API_KEY.", {
+      throw new GroqError("upstream_error", "The AI service rejected the server key. Check the server settings.", {
         status: 502,
       });
     }
@@ -349,7 +349,7 @@ export async function callGroq(options: GroqCallOptions, signal?: AbortSignal): 
   if (!config.available) {
     throw config.reason?.includes("AI_FEATURES") || config.reason?.includes("turned off")
       ? new GroqError("ai_disabled", config.reason ?? "AI features are turned off.", { status: 503 })
-      : new GroqError("missing_key", config.reason ?? "GROQ_API_KEY is not configured on the server.", { status: 503 });
+      : new GroqError("missing_key", config.reason ?? "The AI service key is not configured on the server.", { status: 503 });
   }
 
   const envModel = (process.env.GROQ_MODEL ?? "").trim();

@@ -57,7 +57,7 @@ function stageMessage(mode: "web" | "supplied", seconds: number): string {
     if (seconds < 12) return "Extracting identity, business and financial facts…";
     return "Attaching sources and building the report…";
   }
-  if (seconds < 4) return "Searching public sources with Groq browser search…";
+  if (seconds < 4) return "Searching public sources…";
   if (seconds < 10) return "Reading MCA references, annual reports, exchange filings and news…";
   if (seconds < 18) return "Collecting evidence for the last 3–5 financial years…";
   return "Extracting findings and attaching sources…";
@@ -66,7 +66,7 @@ function stageMessage(mode: "web" | "supplied", seconds: number): string {
 function errorTitle(error: ApiClientError): string {
   switch (error.code) {
     case "ai_unavailable":
-      return "Groq API is not configured on the server";
+      return "AI service is not configured on the server";
     case "rate_limited":
       return "The AI service is busy";
     case "timeout":
@@ -83,9 +83,9 @@ function errorTitle(error: ApiClientError): string {
 function errorHint(error: ApiClientError): string {
   switch (error.code) {
     case "ai_unavailable":
-      return "The CIN & LLPIN decoder still works without AI. To enable company research and CINOVA Copilot, add GROQ_API_KEY to the server environment variables.";
+      return "The CIN & LLPIN decoder still works without AI. To enable company research and CINOVA Copilot, add the AI service key to the server environment variables.";
     case "rate_limited":
-      return "The Groq plan's request or token limit is reached. Wait as shown above, then press Retry. The decoder is not affected.";
+      return "The AI service limit is reached. Wait as shown above, then press Retry. The decoder is not affected.";
     case "timeout":
       return "Public sources can be slow. Press Retry, or switch to “My documents only” and supply a company document.";
     case "network_error":
@@ -211,7 +211,7 @@ export function SearchPanel({ initialQuery = "", onComplete }: SearchPanelProps)
       return;
     }
     if (hasInput && !consent) {
-      setError(new Error("Please tick the consent box before sending supplied documents to Groq for analysis."));
+      setError(new Error("Please tick the consent box before sending supplied documents to the AI service for analysis."));
       return;
     }
     if (trimmedText.length > MAX_SUPPLIED_TEXT) {
@@ -285,7 +285,7 @@ export function SearchPanel({ initialQuery = "", onComplete }: SearchPanelProps)
             </p>
           </div>
           <ComicBadge variant="default" color="secondary" iconBefore={<Globe2 aria-hidden="true" />}>
-            Groq + built-in browser search
+            AI-assisted · live web sources
           </ComicBadge>
         </div>
 
@@ -388,7 +388,7 @@ export function SearchPanel({ initialQuery = "", onComplete }: SearchPanelProps)
             <div className="flex gap-2 border-2 border-ink bg-hero-yellow/20 p-2.5 font-body text-xs">
               <ScanSearch className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
               <p>
-                <strong>Privacy:</strong> documents are sent only to the server and Groq for this analysis.
+                <strong>Privacy:</strong> documents are sent only to the server and the AI service for this analysis.
                 CINOVA does not save them. Avoid confidential information you are not allowed to share with an
                 external AI service.
               </p>
@@ -498,7 +498,7 @@ export function SearchPanel({ initialQuery = "", onComplete }: SearchPanelProps)
                   className="mt-0.5 border-2 border-ink"
                 />
                 <label htmlFor="consent" className="font-body text-sm font-medium">
-                  I consent to sending the supplied text to Groq for analysis. I understand that AI
+                  I consent to sending the supplied text to the AI service for analysis. I understand that AI
                   answers can be wrong and must be checked against the original documents.
                 </label>
               </div>
@@ -547,8 +547,8 @@ export function SearchPanel({ initialQuery = "", onComplete }: SearchPanelProps)
           </Button>
           <span className="font-body text-xs text-muted-foreground sm:ml-auto">
             {mode === "web"
-              ? "Usually takes 20–50 seconds. Needs GROQ_API_KEY on the server."
-              : "Analyses only what you supply. Needs GROQ_API_KEY on the server."}
+              ? "Usually takes 20–50 seconds. Needs an AI key on the server."
+              : "Analyses only what you supply. Needs an AI key on the server."}
           </span>
         </div>
 

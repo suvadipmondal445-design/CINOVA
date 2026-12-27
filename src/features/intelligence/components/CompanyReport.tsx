@@ -285,7 +285,7 @@ export function CompanyReport({ report, onNewSearch, copilotSlot }: CompanyRepor
               <p className="mt-2 font-body text-xs font-semibold text-muted-foreground sm:text-sm">
                 Research query: <span className="cinova-mono">{report.query}</span> · Research date: {report.researchDate} ·
                 Generated: {formatDateTime(report.generatedAt)}
-                {report.aiModel ? ` · Model: ${report.aiModel}` : ""}
+                {report.aiModel ? " · AI-assisted" : ""}
               </p>
             </div>
 

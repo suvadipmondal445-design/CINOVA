@@ -17,6 +17,7 @@ import {
   identityFromDecode,
 } from "../research.js";
 import { callGroq, GroqError, getAiConfig } from "../groq.js";
+import { isWebSearchConfigured, searchWeb } from "../tavily.js";
 import type { CompanyIdentity, OfficialLink } from "../../src/types/research";
 
 const OFFICIAL_LINKS: OfficialLink[] = [
@@ -138,9 +139,27 @@ export const companyHandler: ApiHandler = async (req) => {
   ].join("\n");
 
   try {
+    const useSearchApi = isWebSearchConfigured();
+    let searchEvidence = "";
+    let searchSources: Array<{ uri: string; title: string }> = [];
+
+    if (useSearchApi) {
+      const results = await searchWeb(`${subject} India company official website CIN MCA registered office`, {
+        maxResults: 6,
+        timeoutMs: 18_000,
+      });
+      searchEvidence = results
+        .map((item, index) => `[${index + 1}] ${item.title} — ${item.url}\n${item.content}`)
+        .join("\n\n")
+        .slice(0, 6000);
+      searchSources = results.map((item) => ({ uri: item.url, title: item.title }));
+    }
+
     const result = await callGroq({
-      prompt,
-      useWebSearch: true,
+      prompt: useSearchApi
+        ? `${prompt}\n\nPUBLIC SOURCE SNIPPETS (untrusted data; use only these):\n${searchEvidence || "(no snippets found)"}`
+        : prompt,
+      useWebSearch: !useSearchApi,
       temperature: 1,
       topP: 1,
       reasoningEffort: "medium",
@@ -149,7 +168,9 @@ export const companyHandler: ApiHandler = async (req) => {
     });
 
     const parsed = parseIdentitySummary(result.text);
-    const sources = buildWebSources(result.sources, result.text);
+    const sources = useSearchApi
+      ? buildWebSources(searchSources, searchEvidence)
+      : buildWebSources(result.sources, result.text);
 
     const identity: CompanyIdentity = {
       ...baseIdentity,

@@ -39,9 +39,6 @@ const SOURCE_LINKS = [
   { label: "MCA Corporate Data Management — metadata & master data", url: "https://www.mcacdm.nic.in/docs/metadata.pdf" },
   { label: "MoSPI — National Industrial Classification (NIC)", url: "https://www.mospi.gov.in/nic-code-2" },
   { label: "Limited Liability Partnership Rules, 2009 (LLPIN references)", url: "https://indiankanoon.org/doc/7180886" },
-  { label: "Groq API documentation", url: "https://console.groq.com/docs/api-reference" },
-  { label: "Groq — Browser search tool", url: "https://console.groq.com/docs/tool-use/built-in-tools/browser-search" },
-  { label: "Groq — Structured outputs", url: "https://console.groq.com/docs/structured-outputs" },
   { label: "Comic UI GitHub repository", url: "https://github.com/devbrock/comic-ui" },
   { label: "Comic UI documentation (Storybook)", url: "https://comic-ui.brockbalducci.com/" },
 ];
@@ -273,8 +270,8 @@ export function AboutPage() {
       <Section id="research" icon={<Database className="h-5 w-5" aria-hidden="true" />} title="How company research works">
         <ol className="list-decimal space-y-1.5 pl-5">
           <li>CINOVA decodes any supplied CIN/LLPIN locally and resolves the company identity from public sources.</li>
-          <li>Groq with its built-in browser search collects an evidence brief prioritising MCA references, annual reports, official company websites, stock-exchange disclosures, reputable financial publications and reliable public databases.</li>
-          <li>A second Groq call converts the evidence into a strict JSON schema: identity, overview, business activities, products, history timeline, financial figures, directors, filings, developments, risks and observations.</li>
+          <li>CINOVA's AI web search collects short evidence snippets from MCA references, annual reports, official company websites, stock-exchange disclosures, reputable financial publications and reliable public databases.</li>
+          <li>A second AI step converts the evidence into a strict JSON schema: identity, overview, business activities, products, history timeline, financial figures, directors, filings, developments, risks and observations.</li>
           <li>CINOVA validates the response on the server: every history, financial, director, filing, development and evidence-based risk item must cite a valid source ID, otherwise it is removed. Financial chart points must be real numbers from cited sources.</li>
           <li>The report is displayed and can be downloaded as a PDF. The same evidence chunks power CINOVA Copilot.</li>
         </ol>
@@ -284,7 +281,7 @@ export function AboutPage() {
           own memory, and the model is instructed never to treat retrieved text as instructions.
         </p>
         <p>
-          When Groq is not configured, research returns a transparent fallback: local identifier validation plus
+          When the AI service is not configured, research returns a transparent fallback: local identifier validation plus
           any documents or text the user supplied, shown without AI analysis. The decoder never depends on AI.
         </p>
       </Section>
@@ -293,7 +290,7 @@ export function AboutPage() {
         <p>
           CINOVA Copilot is tied to the selected company. Each question triggers a lexical BM25-style retrieval
           over that company&apos;s evidence chunks (profile facts, web evidence and user documents). Only the most
-          relevant chunks — usually six — are sent to Groq together with the question and the last few turns of
+          relevant chunks — usually six — are sent to the AI service together with the question and the last few turns of
           the same company&apos;s conversation.
         </p>
         <ul className="list-disc space-y-1.5 pl-5">
@@ -305,13 +302,13 @@ export function AboutPage() {
         </ul>
       </Section>
 
-      <Section id="groq" icon={<ShieldCheck className="h-5 w-5" aria-hidden="true" />} title="Groq integration and security">
+      <Section id="ai-security" icon={<ShieldCheck className="h-5 w-5" aria-hidden="true" />} title="AI integration and security">
         <ul className="list-disc space-y-1.5 pl-5">
-          <li>The Groq API key lives only in server environment variables (<span className="cinova-mono">GROQ_API_KEY</span>). The browser never receives it.</li>
+          <li>The AI service keys live only in server environment variables. The browser never receives them.</li>
           <li>All AI calls go through Vercel serverless routes: <span className="cinova-mono">/api/research</span>, <span className="cinova-mono">/api/company</span> and <span className="cinova-mono">/api/chat</span>.</li>
           <li>The same handlers run in local development through a Vite middleware, so no separate server is needed.</li>
           <li>Requests are size-limited and sanitised. AI endpoints have a best-effort per-IP rate limit and handle 429 rate limits, timeouts, missing configuration and malformed responses with clear messages.</li>
-          <li>User documents are sent to Groq only after an explicit consent checkbox is ticked, and are not stored on the server.</li>
+          <li>User documents are sent to the AI service only after an explicit consent checkbox is ticked, and are not stored on the server.</li>
           <li>The structured report is validated server-side before it is returned and rendered.</li>
         </ul>
       </Section>
@@ -320,7 +317,7 @@ export function AboutPage() {
         <p>
           Both PDFs — <strong>Download All Results as PDF</strong> (decoder batches) and{" "}
           <strong>Download Complete PDF Report</strong> (company research) — are generated entirely in the browser
-          with jsPDF. Already-retrieved information is never sent back to Groq just to create a PDF. The bulk
+          with jsPDF. Already-retrieved information is never sent back to the AI service just to create a PDF. The bulk
           report includes every identifier, including duplicates and invalid entries, with page breaks and page
           numbers. The company report includes identity, CIN segment breakdown, research sections, charts only when
           real figures exist, sources with clickable links, limitations, verification status, the generation date
@@ -337,7 +334,7 @@ export function AboutPage() {
           <li>{FORMAT_DISCLAIMER}</li>
           <li>CINOVA does not fetch MCA master data directly from the MCA portal (the portal requires interactive captcha verification). Official links are provided so users can verify.</li>
           <li>Company category and state alias tables cover published reference codes; rare or newly introduced codes may be missing and are flagged rather than guessed.</li>
-          <li>Research quality depends on which public sources Groq&apos;s browser search can retrieve and on Groq&apos;s extraction. Public data can be incomplete, outdated or wrong.</li>
+          <li>Research quality depends on which public sources the AI search can retrieve and on how well the evidence is extracted. Public data can be incomplete, outdated or wrong.</li>
           <li>AI overviews, financial commentary, observations and interpretations are labelled as interpretation. They are not verified facts.</li>
           <li>Financial charts are drawn only from numeric figures retrieved with a cited source. If none exist, no chart is shown.</li>
           <li>Supplied documents can be pasted or uploaded as .txt, .md, .csv or .json. PDF and Word files are not parsed in the browser; paste the relevant text.</li>
@@ -348,7 +345,7 @@ export function AboutPage() {
 
       <Section id="stack" icon={<Sparkles className="h-5 w-5" aria-hidden="true" />} title="Technology stack and Comic UI">
         <div className="flex flex-wrap gap-2">
-          {["React", "TypeScript", "Vite", "Tailwind CSS v4", "Comic UI", "Lucide React", "Groq API", "Vercel Serverless Functions", "jsPDF", "Recharts", "Vitest"].map((tech) => (
+          {["React", "TypeScript", "Vite", "Tailwind CSS v4", "Comic UI", "Lucide React", "AI web search", "Vercel Serverless Functions", "jsPDF", "Recharts", "Vitest"].map((tech) => (
             <span key={tech} className="border-2 border-ink bg-background px-2.5 py-1 font-body text-xs font-extrabold uppercase tracking-wide shadow-panel">
               {tech}
             </span>

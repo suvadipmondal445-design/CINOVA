@@ -152,7 +152,7 @@ export const chatHandler: ApiHandler = async (req) => {
     return errorResponse(
       503,
       "ai_unavailable",
-      "CINOVA Copilot is unavailable because the Groq API is not configured on the server. The CIN & LLPIN decoder still works without AI.",
+      "CINOVA Copilot is unavailable because the AI service is not configured on the server. The CIN & LLPIN decoder still works without AI.",
     );
   }
 
@@ -214,7 +214,7 @@ export const chatHandler: ApiHandler = async (req) => {
       answer,
       sources: collectSources(retrieved),
       usedChunkIds: retrieved.map((item) => item.chunk.id),
-      model: result.model,
+      model: "CINOVA AI",
     });
   } catch (error) {
     if (error instanceof GroqError) {

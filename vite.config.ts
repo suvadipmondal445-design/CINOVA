@@ -6,7 +6,7 @@ import { devApiPlugin } from "./server/vite-plugin-api";
 export default defineConfig(({ mode }) => {
   // Make server-only variables from .env.local available to the dev API middleware.
   const env = loadEnv(mode, process.cwd(), "");
-  for (const key of ["GROQ_API_KEY", "GROQ_MODEL", "AI_FEATURES"]) {
+  for (const key of ["GROQ_API_KEY", "GROQ_MODEL", "TAVILY_API_KEY", "AI_FEATURES"]) {
     if (!process.env[key] && env[key]) process.env[key] = env[key];
   }
 

@@ -27,7 +27,7 @@ const PIPELINE = [
     step: "02",
     title: "Collect evidence",
     icon: Globe2,
-    text: "Groq's built-in browser search collects evidence from annual reports, exchange filings, financial news and reliable company databases for the last 3–5 years.",
+    text: "AI web search collects short evidence snippets from annual reports, exchange filings, financial news and reliable company databases for the last 3–5 years.",
   },
   {
     step: "03",
@@ -154,7 +154,7 @@ export function IntelligencePage() {
                   <ShieldCheck className="h-5 w-5" aria-hidden="true" /> No key? No problem for decoding
                 </h3>
                 <p className="mt-3 font-body text-sm">
-                  Company research and CINOVA Copilot need a server-side <span className="cinova-mono font-bold">GROQ_API_KEY</span>.
+                  Company research and CINOVA Copilot need a server-side AI key.
                   Without it, this page returns a transparent fallback report: your identifier is still decoded
                   locally, and any documents or text you supply are shown exactly as provided — with no AI analysis.
                 </p>
