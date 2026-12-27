@@ -220,11 +220,11 @@ npm run preview              # preview the production build on 127.0.0.1:4173
 | Variable | Required | Purpose |
 | --- | --- | --- |
 | `GROQ_API_KEY` | For AI features | Server-side AI key. Without it, AI research/Copilot return clear unavailable states while the decoder works fully. |
-| `TAVILY_API_KEY` | For web research | Server-side web search key. Without it, web research falls back to the AI provider's built-in search. |
-| `TAVILY_API_KEY` | For web research | Server-side web search key. Without it, web research falls back to the AI provider's built-in search. |
-| `GROQ_MODEL` | No | Overrides the Groq model for every step. Default: `openai/gpt-oss-20b` for chat and the legacy browser fallback, `qwen/qwen3.8-27b` for report extraction. The model must support strict Structured Outputs and, for browser search, the `browser_search` tool. |
+
+
+| `GROQ_MODEL` | No | Overrides the AI model for every step. Default: `openai/gpt-oss-20b` for chat and the browser fallback, `qwen/qwen3.8-27b` for report extraction. The model must support strict Structured Outputs and, for browser search, the `browser_search` tool. |
 | `TAVILY_API_KEY` | For web research | Server-side web search key. Without it, web research falls back to Groq browser search. |
-| `AI_FEATURES` | No | Set to `off` to disable all Groq endpoints while keeping the decoder. Default: on. |
+| `AI_FEATURES` | No | Set to `off` to disable all AI endpoints while keeping the decoder. Default: on. |
 
 Never prefix these with `VITE_` — they must stay server-only. `.env.local` is git-ignored.
 
